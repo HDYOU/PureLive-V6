@@ -275,7 +275,15 @@ class _AccountEditorState extends State<_AccountEditor> {
     return saved == true ? '已保存本机登录状态' : null;
   });
 
-  String _result(AccountInfo p) => p.expired?'登录已过期':p.confirmed ? '已验证 · ' + p.title : '仅核对了本机字段，平台登录状态待确认';
+  String _result(AccountInfo p) {
+    final state = p.expired?'登录已过期':p.confirmed ? '已验证 · ' + p.title : '仅核对了本机字段，平台登录状态待确认';
+    // Renewal needs a security cookie the identity token does not carry; say so
+    // at save time instead of only when the button is pressed.
+    if (id == 'douyu' && !p.expired && !p.renewable) {
+      return state + '；资料里没有 LTP0 与 dy_did，自动续期不可用';
+    }
+    return state;
+  }
 
   Widget _secret(TextEditingController field,String label) => Padding(
     padding:const EdgeInsets.symmetric(vertical:6),
@@ -351,10 +359,6 @@ class _AccountEditorState extends State<_AccountEditor> {
                       // Keep the action visible even without renewal state, so
                       // "no button" is never the answer to "renewal is missing".
                       if (id=='douyu') TextButton(onPressed:() => _run(() async {
-                        if (!p.renewable) {
-                          throw const Failure(Problem.login,
-                            '缺少续期信息：请在下方「高级续期设置」填写 LTP0 与 dy_did，且必须与上面的登录资料来自同一次登录');
-                        }
                         await book.renew();
                         return '斗鱼登录资料已更新';
                       }),child:const AstraText('立即续期')),
