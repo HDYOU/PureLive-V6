@@ -674,7 +674,7 @@ jobs:
       - name: 修改 android 包名
         run: |
           MANIFEST="apps/client/android/app/build.gradle.kts"
-          NEW_ID="com.mystyle.purelive.astra.hdyou.v6"
+          NEW_ID="com.mystyle.purelive.astra.you.v6"
           if [ -f "$MANIFEST" ]; then
             if grep -q "applicationId = \"$NEW_ID\"" "$MANIFEST"; then
               echo "⚠️ applicationId = $NEW_ID 已存在，跳过"
