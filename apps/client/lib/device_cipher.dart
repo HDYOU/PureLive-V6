@@ -15,6 +15,17 @@ final class DeviceCipher implements SecretBoxStore {
   static const _channel = MethodChannel('astra/vault');
   static const _failure = Failure(Problem.unavailable,'本机密钥不可用，请重新连接账号或重新填写密码');
   static const maxSize = 1024 * 1024;
+  /// The platform store names its refusal; keep that name, it is the only clue
+  /// left once the encrypted row cannot be produced or opened.
+  static Failure _reasoned(Object error) {
+    if (error is Failure) return error;
+    final detail = error is PlatformException
+        ? [error.code,error.message].whereType<String>().where((s) => s.isNotEmpty).join(': ')
+        : error.runtimeType.toString();
+    final text = detail.trim();
+    if (text.isEmpty || text.length > 160) return _failure;
+    return Failure(Problem.unavailable,'本机密钥不可用（' + text + '），请重新连接账号或重新填写密码');
+  }
   int get _format => Platform.isAndroid ? 1 : Platform.isIOS || Platform.isMacOS ? 2 :
       Platform.isWindows ? 3 : Platform.isLinux ? 4 : 0;
 
@@ -25,8 +36,8 @@ final class DeviceCipher implements SecretBoxStore {
     try {
       final sealed = await _transform(purpose,plain,true);
       return Uint8List.fromList([0x41,0x53,1,_format,...sealed]);
-    } catch (_) {
-      throw _failure;
+    } catch (e) {
+      throw _reasoned(e);
     } finally {
       plain.fillRange(0,plain.length,0);
     }
@@ -43,8 +54,8 @@ final class DeviceCipher implements SecretBoxStore {
       } finally {
         data.fillRange(0,data.length,0);
       }
-    } catch (_) {
-      throw _failure;
+    } catch (e) {
+      throw _reasoned(e);
     }
   }
 
