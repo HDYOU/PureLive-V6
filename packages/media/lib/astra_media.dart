@@ -895,9 +895,13 @@ class MpvDecoder implements Decoder, BufferingEvents, WindowedOutput, PreparedTr
           player.state.position > Duration.zero &&
           (!_reused || (await property('vo-configured')=='yes' &&
               (int.tryParse(await property('video-params/w'))??0)>1)) &&
+          // Android's texture renderer is not always the gpu vo: media_kit
+          // selects mediacodec_embed for a Surface-backed plane. Readiness is
+          // a configured output with real video parameters, not a vo name.
           (!Platform.isAndroid ||
-              (await property('current-vo') == 'gpu' &&
-                  await property('vo-configured') == 'yes'))) {
+              (await property('vo-configured') == 'yes' &&
+                  (int.tryParse(await property('video-params/w'))??0)>1 &&
+                  (int.tryParse(await property('video-params/h'))??0)>1))) {
         await WidgetsBinding.instance.endOfFrame;
         if (!_closed) return;
       }
