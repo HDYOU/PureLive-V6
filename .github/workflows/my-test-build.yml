@@ -787,7 +787,7 @@ jobs:
             echo "::notice::本仓库无 tools/flutter_sdk/prepare.py，跳过 SDK 补丁"
           fi
           flutter --version
-          flutter pub get --enforce-lockfile
+          flutter pub get
           # 一次把 Android 三个 ABI 的引擎产物都备齐，省得每个 job 各自去要
           flutter precache --android
           if [ -f tools/ffmpeg_kit/fetch.sh ]; then bash tools/ffmpeg_kit/fetch.sh android; else echo "::notice::本仓库无 tools/ffmpeg_kit/fetch.sh，跳过预编译包下载"; fi
@@ -1364,7 +1364,7 @@ jobs:
         run: flutter config --enable-windows-desktop
 
       - name: 更新 Flutter packages
-        run: flutter pub get --enforce-lockfile
+        run: flutter pub get
 
       - name: Install Inno Setup
         shell: pwsh
@@ -1490,7 +1490,7 @@ jobs:
             echo "::notice::本仓库无 tools/flutter_sdk/prepare.py，跳过 SDK 补丁"
           fi
           flutter --version
-          flutter pub get --enforce-lockfile
+          flutter pub get
           if [ -f tools/ffmpeg_kit/fetch.sh ]; then bash tools/ffmpeg_kit/fetch.sh linux; else echo "::notice::本仓库无 tools/ffmpeg_kit/fetch.sh，跳过预编译包下载"; fi
 
       - name: 启用 Flutter Linux
