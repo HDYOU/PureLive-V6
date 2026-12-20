@@ -181,9 +181,7 @@ class _ShareInbox {
         _clipboard=false;
         if (action.key=='search') { await client._appleOpen(true); }
         else if (action.key=='records') { await client._recordingCenter(); }
-        else if (action.room case final room?) {
-          await client._interrupt(room,(present)=>_foreground && client._available() && present());
-        }
+        else if (action.room case final room?) {client._interrupt(room,(present)=>present());}
         else {client._backupNotice('这条最近观看已失效，请从观看历史重新选择');}
         return;
       }
