@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart' show debugPrint, listEquals, ValueListe
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/gestures.dart' show PointerScrollEvent,PointerSignalEvent,kBackMouseButton;
+import 'package:flutter_localizations/flutter_localizations.dart' hide GlobalMaterialLocalizations;
 import 'package:astra_application/astra_application.dart';
 import 'package:astra_contracts/astra_contracts.dart';
 import 'package:purelive_astra_ui/purelive_astra_ui.dart' hide RoomOrder;
