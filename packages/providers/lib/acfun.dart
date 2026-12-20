@@ -258,13 +258,13 @@ class AcFun extends _DirectorySite with _PagedDirectory
         final key=type.isNotEmpty?type:number==null?'':'id:'+number.toString();
         if (key.isEmpty || key.length>96 || seen.containsKey(url)) continue;
         final level=int.tryParse(_str(t['level'])),rate=_number(t['bitrate']);
-        final int rank=level!=null && level>=0?1000000+min<int>(999999,level):rate.clamp(0,999999);
+        final rank=(level!=null && level>=0?1000000+min(999999,level):max(0,min(999999,rate))).toInt();
         final group=groups[key];
         final values=group?.urls??<Uri,int>{};
         values[url]=rate;
         seen[url]=key;
         final name=group?.name??_firstLabel([t['name'],names[type],key]);
-        groups[key]=(name:name,rank:max(group?.rank??0,rank),urls:values);
+        groups[key]=(name:name,rank:max<int>(group?.rank??0,rank),urls:values);
       }
     }
     final keys=groups.keys.toList()..sort((a,b) {
