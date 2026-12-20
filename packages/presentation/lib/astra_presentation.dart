@@ -1996,7 +1996,11 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
 
   @override
   Widget build(BuildContext context) {
-    final theme=_clientTheme(context);
+    final theme=_clientTheme(context).copyWith(
+        // Every route sits above the one background layer, so a page must not
+        // paint its own opaque sheet over it. Without a background the value
+        // stays the theme's own.
+        scaffoldBackgroundColor: background!=null && !tv ? Colors.transparent : null);
     final scheme=theme.colorScheme;
     final reading=_metric(store,'textScaleFactor');
     return MaterialApp(
@@ -2018,8 +2022,14 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
         final media=MediaQuery.of(ctx);
         // Route snapshots and the live player can briefly expose the space
         // behind Navigator while the two routes change scale or opacity.
-        final root=ColoredBox(color:scheme.surface.withAlpha(255),
-            child:_PreferenceScope(child:_dock.host(child!)));
+        // The custom background belongs above Navigator, not inside the home
+        // route: a room, settings page or any pushed route then shows it too,
+        // and route transitions reveal it instead of the raw window color.
+        final root=Stack(fit:StackFit.expand,children:[
+          ColoredBox(color:scheme.surface.withAlpha(255)),
+          if (!tv && background!=null) _WallpaperLayer(s,background!),
+          _PreferenceScope(child:_dock.host(child!)),
+        ]);
         final body=const {'ios','macos'}.contains(s.operatingSystem)?
             _AppleKeys(this,root,key:_appleKeys):root;
         final reduced=media.disableAnimations || store.preference('reduceMotion')==true;
@@ -2055,10 +2065,9 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // Keep an opaque base even during route snapshots, resize and
-              // image errors. Only the home scaffold itself is translucent.
-              ColoredBox(color: scheme.surface.withAlpha(255)),
-              if (background != null) _WallpaperLayer(s,background!),
+              // The background layer lives above Navigator now, so the home
+              // route only keeps its own surface when there is nothing to show.
+              if (background == null) ColoredBox(color: scheme.surface.withAlpha(255)),
               Theme(
                 data: theme,
                 child: _LiveNoticeHost(s,_notification,child:Builder(

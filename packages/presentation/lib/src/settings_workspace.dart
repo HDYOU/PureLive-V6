@@ -117,7 +117,9 @@ class _SettingsWorkspaceState extends State<_SettingsWorkspace> {
     final workspace=CallbackShortcuts(bindings:{
       const SingleActivator(LogicalKeyboardKey.escape,includeRepeats:false):back,
     },child:Scaffold(
-      backgroundColor:colors.surface,
+      // The custom background is painted above Navigator; an opaque sheet here
+      // would hide it on the settings route only.
+      backgroundColor:Colors.transparent,
       body:SafeArea(child:Stack(fit:StackFit.expand,children:[
         Positioned(left:0,top:0,bottom:0,width:navWidth,
           child:ExcludeFocus(excluding:!left,child:Offstage(offstage:!left,child:Material(
