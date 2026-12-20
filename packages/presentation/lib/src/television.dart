@@ -1278,7 +1278,7 @@ class _TvSourcePickerState extends State<_TvSourcePicker> {
 
   KeyEventResult _move(FocusNode _,KeyEvent event) {
     final key=event.logicalKey;
-    if (event is KeyUpEvent || !const [
+    if (event is KeyUpEvent || !{
       LogicalKeyboardKey.arrowLeft,LogicalKeyboardKey.arrowRight,
       LogicalKeyboardKey.arrowUp,LogicalKeyboardKey.arrowDown,
     ].contains(key)) return KeyEventResult.ignored;

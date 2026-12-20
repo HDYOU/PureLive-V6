@@ -586,8 +586,8 @@ class _BackupBrowserState extends State<_BackupBrowser> {
     return PopScope<File>(
     canPop:stack.length==1,onPopInvokedWithResult:(didPop,_) { if(!didPop) _up(); },
     child:Focus(canRequestFocus:false,skipTraversal:true,onKeyEvent:(_,event) {
-      if (event is KeyRepeatEvent && const [LogicalKeyboardKey.select,LogicalKeyboardKey.enter,
-          LogicalKeyboardKey.numpadEnter,LogicalKeyboardKey.space,LogicalKeyboardKey.gameButtonA].contains(event.logicalKey)) {
+      if (event is KeyRepeatEvent && {LogicalKeyboardKey.select,LogicalKeyboardKey.enter,
+          LogicalKeyboardKey.numpadEnter,LogicalKeyboardKey.space,LogicalKeyboardKey.gameButtonA}.contains(event.logicalKey)) {
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
