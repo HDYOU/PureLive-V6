@@ -498,7 +498,8 @@ class AccountBook {
         updated[part.name] = part.value;
       }
     }
-    if (!changed) throw const Failure(Problem.unavailable,'斗鱼未返回新的登录状态，已保留上一次记录');
+    if (!changed) throw Failure(Problem.unavailable,'斗鱼未返回新的登录状态，已保留上一次记录（收到 ' +
+        reply.cookies.length.toString() + ' 个 Cookie）');
     await submit('douyu',cookieHeader(updated),device:profile.device,renewal:renewal,revisionAt:revisionAt);
   }
 

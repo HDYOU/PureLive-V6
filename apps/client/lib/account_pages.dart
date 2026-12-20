@@ -348,7 +348,13 @@ class _AccountEditorState extends State<_AccountEditor> {
                           child:AstraText(online || id=='xiaohongshu' ? '检查登录状态' : '查看验证状态')),
                       if (id=='xiaohongshu')
                         TextButton(onPressed:()=>_label(p),child:Text(p.note.isEmpty?'添加备注':'编辑备注')),
-                      if (p.renewable) TextButton(onPressed:() => _run(() async {
+                      // Keep the action visible even without renewal state, so
+                      // "no button" is never the answer to "renewal is missing".
+                      if (id=='douyu') TextButton(onPressed:() => _run(() async {
+                        if (!p.renewable) {
+                          throw const Failure(Problem.login,
+                            '缺少续期信息：请在下方「高级续期设置」填写 LTP0 与 dy_did，且必须与上面的登录资料来自同一次登录');
+                        }
                         await book.renew();
                         return '斗鱼登录资料已更新';
                       }),child:const AstraText('立即续期')),
