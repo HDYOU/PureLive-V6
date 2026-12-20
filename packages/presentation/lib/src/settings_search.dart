@@ -315,7 +315,7 @@ extension _DeepSettings on _ClientState {
           if(s.accountSites.containsKey('douyu')) link(_SettingsArea.accounts,()=>s.manageSite(ctx,'douyu'));
         case 'search.video_danmaku_font':
           link(_SettingsArea.chat,()=>Navigator.push(ctx,MaterialPageRoute<void>(
-              builder:(_)=>_FontManager(s,true,(){if(mounted) _updateView((){});}))));
+              builder:(_)=>_FontManager(s,true,(){if(mounted) setState((){});}))));
         case 'search.video_block_list':
           link(_SettingsArea.chat,()=>Navigator.push(ctx,MaterialPageRoute<void>(builder:(_)=>_Shield(s))));
         case 'search.pip_danmaku_entry':
