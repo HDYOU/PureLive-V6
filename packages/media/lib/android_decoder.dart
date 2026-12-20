@@ -273,16 +273,13 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
       if (call.method == 'completed') instance._done.add(null);
       if (call.method == 'failure') {
         final code = data['code'] as int;
-        final phase=PlaybackCode.values.where((item)=>item.name==data['fault']).firstOrNull;
-        // Expired HLS segments are a source problem even though Media3's
-        // behind-live-window code is outside the 2xxx transport range.
-        final kind=phase==PlaybackCode.liveWindow || (code>=2000 && code<3000)
-            ?Problem.transport:Problem.decoder;
-        instance._faultOutput=data['overlay']==true?ReportedOutput.media3Overlay:
-            data['direct']==true?ReportedOutput.media3Surface:ReportedOutput.media3Texture;
-        if (data['audioOnly'] is bool) instance._listening=data['audioOnly']==true;
-        instance._failed.add(Failure(kind, '播放失败（$code），请重试或切换线路',
-            playbackCode:phase??PlaybackCode.native));
+        final kind = code >= 2000 && code < 3000
+            ? Problem.transport
+            : Problem.decoder;
+        final detail=data['reason'];
+        instance._failed.add(Failure(kind, detail is String && detail.isNotEmpty
+            ? '播放失败（$code · $detail），请重试或切换线路'
+            : '播放失败（$code），请重试或切换线路'));
       }
     });
   }

@@ -3225,12 +3225,15 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
       Problem.cancelled=>'播放请求已取消',
     };
     final http=failure.httpStatus;
+    // The kind alone cannot separate a parse failure from a decoder refusal.
+    final why=failure.message.trim();
     final platform=widget.s.catalog.all.where((v)=>v.id==room.id.source).firstOrNull?.title;
     final snapshot=[
       title,
       if (platform!=null) '来源　'+platform,
       '客户端　'+widget.s.operatingSystem,
       '问题类型　'+failure.kind.name,
+      if (why.isNotEmpty && why!=title) '原因　'+why,
       if (http!=null && http>=100 && http<=599) 'HTTP　'+http.toString(),
       if (_streamLabels.ready) '当前线路　'+_streamLabels.line,
     ].join('\n');

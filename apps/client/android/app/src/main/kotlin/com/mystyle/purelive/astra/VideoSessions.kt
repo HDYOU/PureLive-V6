@@ -1123,7 +1123,7 @@ internal class VideoSessions(
             setPlaying(true)
         }
 
-        private fun emit(method: String, code: Int = 0, fault: String? = null) {
+        private fun emit(method: String, code: Int = 0, reason: String? = null) {
             if (ended || failed) return
             if (method == "failure") {
                 failed = true
@@ -1132,79 +1132,8 @@ internal class VideoSessions(
                     leaveWallAudio()
                 }
             }
-            val data=mutableMapOf<String,Any>("id" to texture.id(), "width" to width, "height" to height,
-                "code" to code, "voice" to sourceVoice, "aspect" to aspect)
-            if (method=="failure") {
-                // Send fixed categories only. Media3 exceptions can include
-                // URLs, device details or parts of the original request.
-                data["fault"]=fault ?: "native"
-                data["audioOnly"]=audioOnly || sourceVoice
-                data["overlay"]=borrowed!=null
-                data["direct"]=direct
-            }
-            channel.invokeMethod(method,data)
-        }
-
-        // The surface-only player has no native subtitle view. Keep selection
-        // in Media3 and observe only the text the user is already playing.
-        private var subtitleToken = 0L
-        private var captionTrack: Map<String, String>? = null
-
-        fun subtitleSnapshot(): Map<String, String>? {
-            for ((groupIndex, group) in player.currentTracks.groups.withIndex()) {
-                if (group.type != C.TRACK_TYPE_TEXT) continue
-                for (index in 0 until group.length) {
-                    if (!group.isTrackSelected(index) || !group.isTrackSupported(index)) continue
-                    val format = group.getTrackFormat(index)
-                    val mime = format.sampleMimeType ?: continue
-                    if (mime != MimeTypes.TEXT_VTT && mime != MimeTypes.TEXT_SSA &&
-                        mime != MimeTypes.APPLICATION_MP4VTT && mime != MimeTypes.APPLICATION_TX3G &&
-                        mime != MimeTypes.APPLICATION_CEA608 && mime != MimeTypes.APPLICATION_CEA708 &&
-                        mime != MimeTypes.APPLICATION_TTML && mime != MimeTypes.APPLICATION_SUBRIP) continue
-                    val language = format.language.orEmpty().take(48)
-                    return mapOf("track" to "media3.$groupIndex.$index.$language",
-                        "language" to language, "codec" to mime)
-                }
-            }
-            return null
-        }
-
-        fun watchSubtitles(token: Long, enabled: Boolean) {
-            if (ended || failed || token <= 0L) return
-            if (!enabled) {
-                if (subtitleToken == token) {
-                    subtitleToken = 0L
-                    captionTrack = null
-                }
-                return
-            }
-            subtitleToken = token
-            captionTrack = subtitleSnapshot()
-            sendCaption(player.currentCues)
-        }
-
-        override fun onTracksChanged(tracks: Tracks) {
-            if (subtitleToken == 0L || ended || failed) return
-            val current = subtitleSnapshot()
-            if (current == captionTrack) return
-            captionTrack = current
-            // An old CueGroup may still belong to the previous selection.
-            sendCaption(null)
-        }
-
-        override fun onCues(cueGroup: CueGroup) {
-            if (subtitleToken == 0L || ended || failed) return
-            sendCaption(cueGroup)
-        }
-
-        private fun sendCaption(group: CueGroup?) {
-            val text = if (captionTrack == null || group == null) "" else
-                group.cues.asSequence().mapNotNull { it.text?.toString()?.trim()?.take(2048) }
-                    .filter { it.isNotEmpty() }.take(4).joinToString("\n").take(4096)
-            val pts = group?.presentationTimeUs?.takeIf { it >= 0 }
-                ?: player.currentPosition.coerceAtLeast(0L) * 1000L
-            channel.invokeMethod("subtitleFrame", mapOf("id" to texture.id(),
-                "token" to subtitleToken, "selection" to captionTrack, "text" to text, "pts" to pts))
+            channel.invokeMethod(method, mapOf("id" to texture.id(), "width" to width, "height" to height,
+                "code" to code, "voice" to sourceVoice, "reason" to reason))
         }
 
         override fun onVideoSizeChanged(size: VideoSize) {
@@ -1278,26 +1207,25 @@ internal class VideoSessions(
             if (ended || failed) return
             // A sliding live playlist may lose a segment while the network stalls.
             // Stay in this session, return to the live edge, and cap recovery.
-            if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-                if (resyncCount < 2) {
-                    resyncCount++
-                    awaitingLiveReset = true
-                    resetProgress()
-                    try {
-                        player.seekToDefaultPosition()
-                        if (!ended && !failed) {
-                            player.prepare()
-                            updateStallDeadline(restart = true)
-                        }
-                        return
-                    } catch (_: RuntimeException) {
-                        // A retiring timeline can reject the seek or prepare.
-                        // Surface one failure to the owner, not another retry.
-                    }
+            if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && resyncCount < 2) {
+                resyncCount++
+                awaitingLiveReset = true
+                player.seekToDefaultPosition()
+                player.prepare()
+            } else {
+                // Name the failing stage so the player can tell a container
+                // parse from a decoder rejection without a debug build.
+                val stage = when {
+                    error.errorCode in 1000..1999 -> "解析"
+                    error.errorCode in 3000..3999 -> "解码"
+                    else -> "播放"
                 }
-                awaitingLiveReset = false
-                emit("failure", error.errorCode, "liveWindow")
-                return
+                val detail = buildString {
+                    append(stage).append('/').append(error.errorCodeName)
+                    append("/").append(player.videoFormat?.sampleMimeType ?: "-")
+                    append("/").append(codecName ?: "-")
+                }
+                emit("failure", error.errorCode, detail)
             }
             val fault=when (error.errorCode) {
                 in 2000..2999 -> "transport"
