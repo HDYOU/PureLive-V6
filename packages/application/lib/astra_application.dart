@@ -1864,7 +1864,7 @@ final class WatchSession {
       // A raw platform exception used to collapse into one sentence and hid
       // the channel error, the rejected argument or the missing plugin.
       var detail=e.toString().replaceAll(RegExp(r'\s+'),' ').trim();
-      if (detail.length>200) detail=detail.substring(0,200)+'…';
+      if (detail.length>320) detail=detail.substring(0,320)+'…';
       _fail(token, e is Failure
           ? e
           : Failure(Problem.decoder,'播放器初始化失败（'+e.runtimeType.toString()+'：'+detail+'），请重试或切换解码方式'));

@@ -217,7 +217,11 @@ internal class VideoSessions(
             }
             result.success(null)
         } catch (e: Exception) {
-            result.error("media", e.javaClass.simpleName, null)
+            // Keep the engine's own sentence: Media3 says why (released
+            // player, wrong thread, rejected surface) while the class name
+            // alone is ambiguous. Frames are capped for the dialog.
+            result.error("media", e.javaClass.simpleName + ": " + (e.message ?: "无消息"),
+                e.stackTrace.take(4).joinToString("\n") { it.toString() })
         }
     }
 
