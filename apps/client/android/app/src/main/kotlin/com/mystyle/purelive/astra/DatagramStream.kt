@@ -1,6 +1,7 @@
 package com.mystyle.purelive.astra
 
 import android.content.Context
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.SystemClock
 import androidx.media3.common.C
@@ -9,6 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.UdpDataSource
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -25,7 +27,18 @@ private const val SOCKET_POLL_MS = 1_000
 internal class DatagramStream(
     private val context: Context,
     private val input: UdpDataSource = UdpDataSource(65536, SOCKET_POLL_MS)
-) : DataSource by input {
+) : DataSource {
+    // 不再用 `: DataSource by input`：Kotlin 的接口委托不会为 Java 接口的
+    // default 方法生成转发，哪天 media3 把某个默认实现改成
+    // `throw IllegalStateException("… not implemented")`，包装类就会在运行期
+    // 抛 not implemented（LoadControl 已经这样炸过两次）。显式转发永远不会漏。
+    override fun addTransferListener(transferListener: TransferListener) =
+        input.addTransferListener(transferListener)
+
+    override fun getUri(): Uri? = input.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = input.responseHeaders
+
     private val packet = ByteArray(65536)
     private var start = 0
     private var end = 0
