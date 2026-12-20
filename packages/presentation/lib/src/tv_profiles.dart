@@ -4,7 +4,7 @@ extension _TvMediaProfiles on _TvMediaState {
   String _profileLine(MediaProfile profile) {
     final followers=profile.followers,score=profile.score;
     return [
-      if (followers!=null) ClientWords.of(context,'粉丝 {count}',args:{'count':followers.toString()}),
+      if (followers!=null) ClientWords.of(context,'粉丝 {count}',args:{'count':readableCount(followers)}),
       if (score!=null) ClientWords.of(context,'评分 {score}',args:{'score':score.toStringAsFixed(1)}),
       ...profile.tags,
     ].join('  ·  ');

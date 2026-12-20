@@ -17,6 +17,7 @@ part 'src/vod_sequence.dart';
 part 'src/carousel.dart';
 part 'src/old_recordings.dart';
 part 'src/music_sources.dart';
+part 'src/readable_count.dart';
 part 'src/room_order.dart';
 part 'src/display_order.dart';
 part 'src/playback_output.dart';

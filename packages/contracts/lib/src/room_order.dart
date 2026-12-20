@@ -250,11 +250,11 @@ final class AudienceDisplay {
     final heat = room.popularity;
     final people = order==RoomOrder.onlineLow || order==RoomOrder.onlineHigh;
     final popularity = order==RoomOrder.heatLow || order==RoomOrder.heatHigh;
-    if (people) return count==null?null:'$onlineLabel $count';
-    if (popularity) return heat==null?null:'$label $heat';
+    if (people) return count==null?null:'在线 '+readableCount(count);
+    if (popularity) return heat==null?null:label+readableCount(heat);
     if (count!=null && (heat==null || preferOnline && selected.contains(room.id.source))) {
-      return '$onlineLabel $count';
+      return '在线 '+readableCount(count);
     }
-    return heat==null?null:'$label $heat';
+    return heat==null?null:label+readableCount(heat);
   }
 }
