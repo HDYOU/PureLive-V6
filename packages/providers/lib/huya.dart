@@ -314,7 +314,10 @@ final class Huya implements StatusSource, AreaSource, VariantSource, PreferredPl
           qualityId:chosen,formatId:format,
           routeId:cdn.isEmpty?null:[cdn,format,'web',
             named=='265'?'hevc':named=='264'?'avc':'unknown'].join('|'),
-          codec:format=='hls' || named=='264'?'avc':'',
+          // Label the HEVC rendition as such. Leaving it blank made the
+          // H.265 entry in the quality menu unmatchable, so choosing it fell
+          // back to the H.264 line.
+          codec:format=='hls'?'avc':named=='265'?'h265':named=='264'?'avc':'',
           requestedCodec:named=='265'?'h265':named=='264'?'h264':''));
       }
     }
