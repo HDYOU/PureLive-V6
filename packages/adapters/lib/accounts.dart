@@ -268,28 +268,58 @@ class AccountBook {
     return result;
   }
 
-  static Future<({String body,List<Cookie> cookies})> _request(Uri endpoint,{String? cookie,String? origin}) async {
+  /// A same-site hop keeps its credentials out of a third party: the next
+  /// destination must stay on https and under the same registrable name.
+  static bool _sameSite(Uri from,Uri to) {
+    if (to.scheme != 'https' || to.userInfo.isNotEmpty || to.port != 443) return false;
+    List<String> tail(String host) { final parts = host.toLowerCase().split('.'); return parts.length <= 2 ? parts : parts.sublist(parts.length - 2); }
+    return tail(from.host).join('.') == tail(to.host).join('.');
+  }
+
+  // [follow] exists because the passport answers a renewal with a redirect
+  // before it sets the new session cookies; the hop's Set-Cookie counts too.
+  static Future<({String body,List<Cookie> cookies,int status})> _request(Uri endpoint,
+      {String? cookie,String? origin,bool follow = false}) async {
     final http = HttpClient()..connectionTimeout=const Duration(seconds:9);
+    final jar = <String,Cookie>{};
+    var target = endpoint, status = 0;
     try {
-      final req = await http.getUrl(endpoint);
-      req.followRedirects = false;
-      req.headers.set(HttpHeaders.userAgentHeader,'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/146.0.0.0 Safari/537.36');
-      if (cookie != null) req.headers.set(HttpHeaders.cookieHeader,cookie);
-      if (origin != null) {
-        req.headers.set('Origin',origin);
-        req.headers.set(HttpHeaders.refererHeader,origin + '/');
+      for (var hop = 0; hop <= 4; hop++) {
+        final req = await http.getUrl(target);
+        req.followRedirects = false;
+        req.headers.set(HttpHeaders.userAgentHeader,'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/146.0.0.0 Safari/537.36');
+        if (cookie != null && hop == 0) req.headers.set(HttpHeaders.cookieHeader,cookie);
+        if (origin != null) {
+          req.headers.set('Origin',origin);
+          req.headers.set(HttpHeaders.refererHeader,origin + '/');
+        }
+        final reply = await req.close().timeout(const Duration(seconds:12));
+        status = reply.statusCode;
+        for (final part in reply.cookies) { if (part.value.isNotEmpty) jar[part.name] = part; }
+        if (reply.statusCode == 401 || reply.statusCode == 403) {
+          await reply.drain<void>();
+          throw const Failure(Problem.login,'平台未确认登录状态，请重新登录');
+        }
+        if (reply.statusCode >= 300 && reply.statusCode < 400) {
+          final location = reply.headers.value(HttpHeaders.locationHeader);
+          await reply.drain<void>();
+          final next = location == null ? null : Uri.tryParse(location);
+          if (follow && next != null && _sameSite(target, next) && hop < 4) { target = next; continue; }
+          break;
+        }
+        if (reply.statusCode != 200) {
+          await reply.drain<void>();
+          throw Failure(Problem.unavailable,'平台暂时未返回账号状态（HTTP ' + reply.statusCode.toString() + '）');
+        }
+        final output = _LimitedBytes(4194304);
+        await for (final data in reply.timeout(const Duration(seconds:8))) { output.add(data); }
+        return (body:utf8.decode(output.buffer.takeBytes(),allowMalformed:true),cookies:jar.values.toList(),status:status);
       }
-      final reply = await req.close().timeout(const Duration(seconds:12));
-      if (reply.statusCode == 401 || reply.statusCode == 403) {
-        throw const Failure(Problem.login,'平台未确认登录状态，请重新登录');
-      }
-      if (reply.statusCode != 200) throw const Failure(Problem.unavailable,'平台暂时未返回账号状态');
-      final output = _LimitedBytes(4194304);
-      await for (final data in reply.timeout(const Duration(seconds:8))) { output.add(data); }
-      return (body:utf8.decode(output.buffer.takeBytes(),allowMalformed:true),cookies:reply.cookies);
     } on Failure { rethrow; }
     catch (_) { throw const Failure(Problem.transport,'连接登录服务失败，已保留本机记录'); }
     finally { http.close(force:true); }
+    // A redirect that never landed on an answer: report the hop, not a guess.
+    throw Failure(Problem.unavailable,'平台要求跳转，未能完成核对（HTTP ' + status.toString() + '）');
   }
 
   static Json _object(String raw) {
@@ -496,9 +526,12 @@ class AccountBook {
     }
     _recent = now;
     final instant = now.millisecondsSinceEpoch.toString();
+    // The passport may redirect once before it sets the new session cookies,
+    // so this call follows same-site hops and keeps every hop's Set-Cookie.
     final reply = await _request(Uri.https('passport.douyu.com','/lapi/passport/iframe/safeAuth',{
       'client_id':'1','t':instant,'_':instant,'callback':'axiosJsonpCallback',
-    }),cookie:cookieHeader({'dy_did':profile.device,'LTP0':profile.renewal}),origin:'https://www.douyu.com');
+    }),cookie:cookieHeader({'dy_did':profile.device,'LTP0':profile.renewal}),
+        origin:'https://www.douyu.com',follow:true);
     final updated = {...profile.cookies};
     bool changed = false;
     String renewal = profile.renewal;
@@ -514,8 +547,14 @@ class AccountBook {
         updated[part.name] = part.value;
       }
     }
-    if (!changed) throw Failure(Problem.unavailable,'斗鱼未返回新的登录状态，已保留上一次记录（收到 ' +
-        reply.cookies.length.toString() + ' 个 Cookie）');
+    if (!changed) {
+      // The passport answers a dead LTP0 with a 200 and error:1; quoting its
+      // own words is the difference between "retry" and "log in again".
+      final said = RegExp(r'"msg"\s*:\s*"([^"]{1,120})"').firstMatch(reply.body)?.group(1);
+      throw Failure(Problem.unavailable,'斗鱼没有返回新的登录状态，已保留上一次记录（HTTP ' +
+          reply.status.toString() + '，收到 ' + reply.cookies.length.toString() + ' 个 Cookie' +
+          (said == null ? '' : '，平台说：' + said) + '）');
+    }
     await submit('douyu',cookieHeader(updated),device:profile.device,renewal:renewal,revisionAt:revisionAt);
   }
 
