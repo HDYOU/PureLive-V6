@@ -983,6 +983,23 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     await resume();
   }
 
+  /// Double tapping the picture toggles fullscreen (and back out of it)
+  /// instead of starting or pausing playback: viewers reach for the gesture to
+  /// enlarge the picture far more often than to stop it, and playback still has
+  /// the transport button, the space bar and the media keys.
+  void _toggleFullscreen() {
+    if (locked || !mounted) return;
+    if (widget.s.televisionLayout && seekable && !floating) {
+      this._toggleReplayLayout();
+      return;
+    }
+    if (systemFull || floating) {
+      widget.s.desktop?.restoreVideo();
+      return;
+    }
+    _setFull(!full);
+  }
+
   Future<void> _toggleMedia() async {
     _forgetMirrorReturn();
     _policyOwner=null;
@@ -3382,7 +3399,7 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
               if(_input.suppressTap || _handleMessage(_pressFlights)) return;
               if(_longPick && _contacts.length==1) unawaited(_switchPanel());
             },
-            onDoubleTap: locked ? null : () { if (!_input.suppressTap) _toggleMedia(); },
+            onDoubleTap: locked ? null : _toggleFullscreen,
             onScaleStart:locked || floating?null:_input.start,
             onScaleUpdate:locked || floating?null:_input.change,
             onScaleEnd:locked || floating?null:_input.finish,
