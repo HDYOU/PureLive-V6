@@ -103,6 +103,7 @@ extension _LocalRecordNavigation on _Playing {
             videoEnd:_videoBottom(),label:'关闭录制列表');
       }
       if(!current() || next==null || next.id==id) return;
+      final nextFile=next;
       if (step==0) {
         final valid=await jobs.refreshFiles();
         if (!current()) return;
@@ -116,10 +117,9 @@ extension _LocalRecordNavigation on _Playing {
           return;
         }
       }
-      final chosen=next;
-      final latest=jobs.files.where((file)=>_sameRecording(file,chosen)).firstOrNull;
-      if (latest==null || jobs.storage?.folderPath!=folder || jobs.changingTake(latest.id)) {
-        report('录制文件已变化，请刷新后再试');
+      final latest=jobs.files.where((file)=>_sameRecording(file,nextFile)).firstOrNull;
+      if(latest==null || jobs.storage?.folderPath!=folder) {
+        notice(context,'所选录制已变化，请刷新后重试');
         return;
       }
       final target=jobs.archive.open(latest);
