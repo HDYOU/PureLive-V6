@@ -222,11 +222,22 @@ Future<void> _choosePlayback(BuildContext context,Services s,WatchSession sessio
   final keys=variants.isEmpty?local.keys.toList():variants.keys.toList();
   final items=<_VideoItem>[];
   for(final (i,key) in keys.indexed) {
-    final item=info.lines[local[key]??selected];
+    // A named edge addresses its own line; fall back to the selected one when
+    // the provider published a name without a resolved address for it.
+    final item=variants.isEmpty || quality
+        ?info.lines[local[key]??selected]
+        :info.lines.firstWhere((line)=>line.routeId==key,
+            orElse:()=>info.lines[selected]);
     final label=variants[key]??(quality?QualityOrder.caption(info.lines,local[key]!):null);
+    // Sites without named edges already list quality, codec and container here.
+    // A provider that names its edges (Douyu: 线路1 / 线路7 / 线路13) used to
+    // leave the picker with the bare edge name, so keep the name and append
+    // the same technical detail instead of replacing it.
     final details=variants.isEmpty
         ?_lineDetails(context,item,includeQuality:!quality,site:info.room.id.source)
-        :quality?'':label??'';
+        :quality?'':[if(label!=null && label.isNotEmpty)label,
+            _lineDetails(context,item,includeQuality:false,site:info.room.id.source)]
+            .where((part)=>part.isNotEmpty).join(' · ');
     final chosen=variants.isNotEmpty?key==active:local[key]==selected;
     final automatic=chosen && session.automaticAudio;
     final audio=item.hlsPair;
