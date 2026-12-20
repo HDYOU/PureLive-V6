@@ -505,8 +505,15 @@ class Douyu implements SharedRoomSource, BatchStatusSource, AreaSource, VariantS
       final path=uri.path.toLowerCase();
       final encoding=uri==other || RegExp(r'_\d+h\.(flv|m3u8)$').hasMatch(path)?'hevc':
         RegExp(r'_\d+\.(flv|m3u8)$').hasMatch(path)?'avc':'';
+      final format=path.endsWith('.flv')?'FLV':path.endsWith('.m3u8')?'HLS':'';
+      // Douyu names its edges 「线路1」「线路13」, so a label carrying only the
+      // edge leaves the line list with nothing but a number. Spell the
+      // container and the edge the way the other sites do, and never let the
+      // label collapse into a bare edge or an empty string.
+      final edge=(routes[current]??current).trim();
+      final detail=format.isEmpty?edge:edge.isEmpty?format:'$format · $edge';
       return Line(uri,validity:_MediaDeadlines.of('douyu',uri,periodic:timed),quality:levels[selected]??(selected=='0'?'原画':'自动'),codec:encoding,
-          label:routes[current]??current,qualityId:selected,routeId:current,
+          label:detail.isEmpty?'直播线路':detail,qualityId:selected,routeId:current,
           formatId:path.endsWith('.flv')?'flv':path.endsWith('.m3u8')?'hls':null,
           headers:{..._headers(canonical),'Accept':'*/*'});
     }
