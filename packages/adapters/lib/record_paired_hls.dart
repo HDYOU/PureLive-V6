@@ -339,13 +339,11 @@ extension _CapturePair on _Capture {
         }
         // One six-second video part may cover several short audio parts.
         // Collect the lagging track until its end is nearest the shared cut.
-        // Keep the current pair non-null until commit. Only the next
-        // playlist fetch may produce a missing track at the window edge.
-        _PairUnit lastVideo=v,lastAudio=a;
-        final pictureLeads=lastVideo.end>lastAudio.end;
+        final pictureLeads=v!.end>a!.end;
         while(staged.length<16 && !stopped) {
-          final behind=pictureLeads?lastAudio:lastVideo;
-          final delta=pictureLeads?lastVideo.end-lastAudio.end:lastAudio.end-lastVideo.end;
+          final vv=v!, aa=a!;
+          final behind=pictureLeads?aa:vv;
+          final delta=pictureLeads?vv.end-aa.end:aa.end-vv.end;
           final lagging=pictureLeads?audio:video;
           final span=lagging.nextDuration??behind.span;
           if(delta<=100000 || delta*2<=span && delta<=2000000) break;
@@ -357,7 +355,7 @@ extension _CapturePair on _Capture {
           if(pictureLeads) { lastAudio=extra; } else { lastVideo=extra; }
         }
         if(stopped) return;
-        if((lastAudio.end-lastVideo.end).abs()>2000000) {
+        if((a!.end-v!.end).abs()>2000000) {
           throw const Failure(Problem.transport,'音视频分片时长不匹配，已停止合并');
         }
         await commit(baseUs);
@@ -366,15 +364,21 @@ extension _CapturePair on _Capture {
         if(stopped) return;
         // Read the leading playlist first. At its end there may still
         // be a final short segment on the other track (e.g. 6 vs 4+2).
-        final videoFirst = lastVideo.end >= lastAudio.end;
-        final leading = videoFirst ? video : audio;
-        final trailing = videoFirst ? audio : video;
-        final leadEnd = videoFirst ? lastVideo.end : lastAudio.end;
-        final trailEnd = videoFirst ? lastAudio.end : lastVideo.end;
-        final front = await fetch(leading);
-        if (front == null) {
-          await finishTail(trailing, trailEnd, leadEnd, baseUs);
-          return;
+        final endV=v!.end,endA=a!.end;
+        if(endV>=endA) {
+          v=await fetch(video);
+          if(v==null) {
+            await finishTail(audio,endA,endV,baseUs);
+            return;
+          }
+          a=await fetch(audio);
+        } else {
+          a=await fetch(audio);
+          if(a==null) {
+            await finishTail(video,endV,endA,baseUs);
+            return;
+          }
+          v=await fetch(video);
         }
         final back = await fetch(trailing);
         if (back == null) {
