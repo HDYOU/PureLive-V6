@@ -191,7 +191,18 @@ class AccountBook {
   Future<void> _mutate(String site,_Accounts Function(_Accounts) apply) {
     final previous = _pending[site] ?? Future<void>.value();
     final work = previous.then<void>((_) async {
-      final before = await _snapshot(site);
+      // A replaced device key leaves every row written by the old key
+      // undecryptable. Those rows cannot be recovered, and refusing to write
+      // would leave accounts unsavable forever, so rebuild from empty state.
+      _Accounts before;
+      try {
+        before = await _snapshot(site);
+      } on Failure catch (e) {
+        if (e.kind != Problem.unavailable) rethrow;
+        _cache.remove(site);
+        _errors.remove(site);
+        before = const _Accounts(null,[]);
+      }
       final after = apply(before);
       if (identical(before,after)) return;
       if (after.profiles.isEmpty) {
