@@ -30,6 +30,18 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
+    buildTypes {
+        release {
+            // CI 会注入同样的签名配置；这里写进源码后，构建期检测到 buildTypes
+            // 已存在就不再改写本文件。
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+            // R8 的裁剪与类合并会把 Media3 的 Player 实现压成 BasePlayer 的
+            // 「xxx not implemented」桩，release 包一进房间就初始化失败，
+            // 且混淆后的栈帧（an0/rm0）完全无法排查。直播播放不差这几 MB。
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
+    }
 
 
 }
