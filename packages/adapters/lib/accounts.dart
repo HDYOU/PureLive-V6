@@ -470,7 +470,15 @@ class AccountBook {
     final profile = await _active('douyu');
     if (profile == null || !profile.info.renewable) {
       if (automatic) return;
-      throw const Failure(Problem.login,'缺少续期信息，请重新登录斗鱼');
+      // Name the exact field that is missing: acf_jwt_token alone cannot renew,
+      // the safeAuth endpoint also needs LTP0 and dy_did from the same login.
+      final lacking = [
+        if (profile == null || profile.renewal.isEmpty) 'LTP0',
+        if (profile == null || profile.device.isEmpty) 'dy_did',
+      ];
+      throw Failure(Problem.login,'安全的续期需要 LTP0 与 dy_did 一起使用，当前缺少 ' +
+          (lacking.isEmpty ? '登录资料' : lacking.join(' 与 ')) +
+          '。请在「高级续期设置」里补齐这两个值（需与上面的登录资料来自同一次登录）');
     }
     final now = DateTime.now();
     if (automatic) {
