@@ -301,6 +301,9 @@ class AccountBook {
   }
 
   static const _douyuTokens = ['acf_jwt_token','acf_auth','dy_auth'];
+  /// The platform answered and the answer says this session is not usable.
+  static Failure _refused(SignInSite site) =>
+      Failure(Problem.login,'登录资料未被' + site.title + '接受，请重新登录后再试');
   static DateTime? _expires(Map<String,String> cookies) {
     final token = _douyuTokens.map((key) => cookies[key]).whereType<String>().firstOrNull;
     if (token == null) return null;
@@ -324,7 +327,11 @@ class AccountBook {
     final now = DateTime.now();
     var name = site.title + '账号',key = 'main',verified = false;
     bool oneOf(Iterable<String> keys) => keys.any((k) => fields[k]?.isNotEmpty == true);
-    const missing = Failure(Problem.login,'未检测到有效的登录字段，请在平台登录后再试');
+    // Name what actually arrived: "no valid field" alone cannot tell a wrong
+    // paste apart from a paste of the right session under other names.
+    Failure missing() => Failure(Problem.login,'未检测到有效的登录字段' +
+        (fields.isEmpty ? '' : '（收到：' + fields.keys.take(12).join('、') + '）') +
+        '，请在平台登录后再试');
     if (id == 'douyu') {
       renewal = renewal.trim().isEmpty ? fields.remove('LTP0') ?? '' : renewal.trim();
       fields.remove('LTP0');
@@ -335,7 +342,7 @@ class AccountBook {
       if (renewal.isNotEmpty && (device.isEmpty || !RegExp(r'^[^\s;\x00-\x1f\x7f]{1,8192}$').hasMatch(renewal))) {
         throw const Failure(Problem.malformed,'续期信息和设备标识需要来自同一次登录');
       }
-      if (!oneOf(_douyuTokens)) throw missing;
+      if (!oneOf(_douyuTokens)) throw missing();
       final end = _expires(fields);
       if (end != null && !end.isAfter(now)) throw const Failure(Problem.login,'此登录资料已过期');
       if (device.isNotEmpty) fields.addAll({'dy_did':device,'acf_did':device});
@@ -351,29 +358,43 @@ class AccountBook {
     };
     if (endpoint != null) {
       if (id == 'bilibili' && !oneOf(['SESSDATA']) ||
-          id == 'soop' && !oneOf(['AuthTicket','UserTicket','PdboxTicket'])) throw missing;
-      final answer = await _request(endpoint,cookie:cookieHeader(fields),origin:site.page.origin);
-      final result = _object(answer.body);
-      final data = result['data'];
-      if (id == 'soop') {
-        if (data is! List || !const {0,1,null,'0','1'}.contains(result['code'])) throw missing;
-      } else {
-        if (data is! Json) throw missing;
-        final title = data[id == 'bilibili' ? 'uname' : 'nickname'];
-        if (title is! String || title.trim().isEmpty || title.length > 256) throw missing;
-        name = title.trim();
-        if (id == 'bilibili') {
-          key = data['mid'].toString();
-          if (result['code'] != 0 || !RegExp(r'^[1-9]\d{0,18}$').hasMatch(key)) throw missing;
-        } else if (result['status_code'] != 0) { throw missing; }
+          id == 'soop' && !oneOf(['AuthTicket','UserTicket','PdboxTicket'])) throw missing();
+      // Verification only refines the label. A request that never arrives, a
+      // risk-control page instead of JSON, or a reply that omits the account
+      // block must not discard login data the user just entered.
+      Json? result;
+      try {
+        result = _object((await _request(endpoint,cookie:cookieHeader(fields),origin:site.page.origin)).body);
+      } catch (_) {
+        result = null;
       }
-      verified = true;
+      if (result != null && id == 'soop') {
+        final data = result['data'];
+        if (data is List) {
+          if (const {0,1,null,'0','1'}.contains(result['code'])) verified = true;
+          else throw _refused(site);
+        }
+      } else if (result != null) {
+        final data = result['data'];
+        final account = data is Json ? data : null;
+        final title = account?[id == 'bilibili' ? 'uname' : 'nickname'];
+        if (account != null && title is String && title.trim().isNotEmpty && title.length <= 256) {
+          name = title.trim();
+          if (id == 'bilibili') {
+            key = account['mid'].toString();
+            if (result['code'] != 0 || !RegExp(r'^[1-9]\d{0,18}$').hasMatch(key)) throw _refused(site);
+          } else if (result['status_code'] != 0) {
+            throw _refused(site);
+          }
+          verified = true;
+        }
+      }
     } else if (id == 'huya' && !oneOf(['yyuid']) ||
                id == 'twitch' && !oneOf(['auth-token']) ||
                id == 'kuaishou' && !oneOf(['kuaishou.live.web_st','kuaishou.server.web_st','userId','kuaishou.live.user_st']) ||
                id == 'xiaohongshu' && !oneOf(['web_session']) ||
                id == 'yy' && !oneOf(['yyuid','udb_uid','udb_l','username','yylive_web_token'])) {
-      throw missing;
+      throw missing();
     }
     if (current != null && !current()) throw const Failure(Problem.cancelled,'已取消登录');
     final info = AccountInfo(key,name,now,confirmed:verified,renewable:renewal.isNotEmpty && device.isNotEmpty);
