@@ -258,7 +258,12 @@ internal class VideoSessions(private val context: Context, private val engine: F
                         else if (codec.hardwareAccelerated) videoCodecs[codec.name] = "MediaCodec"
                     }
                 }
-                if (hardware) choices else choices.filter { it.softwareOnly }
+                // "Software only" is a preference, not a capability claim:
+                // when the platform has no software decoder for this codec
+                // (typical for HEVC/AV1), an empty list would fail the track
+                // outright and the caller would fall back to an H.264 line.
+                if (hardware) choices
+                else choices.filter { it.softwareOnly }.ifEmpty { choices }
             }
             ExoPlayer.Builder(context, renderer).setLoadControl(load).build()
         }
