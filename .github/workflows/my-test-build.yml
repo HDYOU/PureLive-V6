@@ -687,6 +687,25 @@ jobs:
             echo "⚠️ $MANIFEST 不存在，跳过"
           fi
           
+      # ====================== 自动修正  compileSdk 37 下被移除的 setView 五参重载 ======================
+      - name: 修正 setView 调用（兼容 compileSdk 37）
+        run: |
+          F="apps/client/android/app/src/main/kotlin/com/mystyle/purelive/astra/TvEditor.kt"
+          if [ -f "$F" ]; then
+            python3 - "$F" <<'PY'
+          import io, re, sys
+          p = sys.argv[1]
+          s = io.open(p, encoding='utf-8').read()
+          new, n = re.subn(r'setView\(field,\s*margin,\s*margin\s*/\s*2,\s*margin,\s*0\)', 'setView(field)', s)
+          if n:
+              io.open(p, 'w', encoding='utf-8').write(new)
+          print('setView replacements: %d' % n)
+          PY
+            grep -n "setView" "$F" || true
+          else
+            echo "⚠️ $F 不存在，跳过"
+          fi
+
        # ====================== 自动修改  解析播放链接 hevc 编码 ======================
       - name: 解析播放链接 hevc 编码增强解析
         run: |
