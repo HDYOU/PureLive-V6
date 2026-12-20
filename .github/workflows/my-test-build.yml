@@ -674,14 +674,15 @@ jobs:
       - name: 修改 android 包名
         run: |
           MANIFEST="apps/client/android/app/build.gradle.kts"
+          NEW_ID="com.mystyle.purelive.astra.hdyou.v6"
           if [ -f "$MANIFEST" ]; then
-            if grep -q "com.mystyle.purelive.you.v5" "$MANIFEST"; then
-            echo "⚠️ com.mystyle.purelive.you.v5 包名 已存在，跳过"
+            if grep -q "applicationId = \"$NEW_ID\"" "$MANIFEST"; then
+              echo "⚠️ applicationId = $NEW_ID 已存在，跳过"
             else
-               sed 's|applicationId = "com.mystyle.purelive"|applicationId = "com.mystyle.purelive.you.v5"|' "$MANIFEST" > "${MANIFEST}.tmp" && mv "${MANIFEST}.tmp" "$MANIFEST"
-               echo "✅ 已修改包名 com.mystyle.purelive.you.v5 "
-              fi
-              grep -A5 -B5 "com.mystyle.purelive" "$MANIFEST"
+              sed "s|applicationId = \"com.mystyle.purelive.astra\"|applicationId = \"$NEW_ID\"|" "$MANIFEST" > "${MANIFEST}.tmp" && mv "${MANIFEST}.tmp" "$MANIFEST"
+              echo "✅ 已修改 applicationId = $NEW_ID"
+            fi
+            grep -n "applicationId" "$MANIFEST"
           else
             echo "⚠️ $MANIFEST 不存在，跳过"
           fi
