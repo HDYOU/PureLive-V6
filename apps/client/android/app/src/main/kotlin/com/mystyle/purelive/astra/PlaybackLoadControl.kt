@@ -6,70 +6,39 @@ import androidx.media3.common.C
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.LoadControl
-import androidx.media3.exoplayer.analytics.PlayerId
-import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.source.TrackGroupArray
-import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 
 /**
  * One allocator per decoder. The stock policy retains control of startup,
  * seeking and rebuffering. A change in wall size trims future allocation
  * without replacing the renderer, media item, or output surface.
+ *
+ * This deliberately does **not** implement LoadControl. Kotlin interface
+ * delegation (`: LoadControl by policy`) does not forward Java interface
+ * `default` methods, and media3 1.11 reworked LoadControl so the modern entry
+ * points — `getBackBufferDurationUs(PlayerId)`,
+ * `retainBackBufferFromKeyframe(PlayerId)`, `onPrepared(PlayerId)`, … — are
+ * defaults that forward to deprecated defaults which throw
+ * `IllegalStateException("… not implemented")`. A delegating wrapper inherits
+ * those throwing stubs, and ExoPlayerImplInternal dies in its constructor. The
+ * player is handed the inner DefaultLoadControl instead — the class media3
+ * implements completely — and this wrapper only tunes the allocator ceiling.
  */
 @UnstableApi
 internal class PlaybackLoadControl private constructor(
     private val buffers: DefaultAllocator,
-    private val policy: DefaultLoadControl,
+    val control: DefaultLoadControl,
     private val ceiling: Int,
     private val heapMiB: Int,
     private val wall: Boolean
-) : LoadControl {
-    // Kotlin delegation skips Java default methods. Media3's compatibility
-    // defaults can throw before the first frame. Keep the entire lifecycle,
-    // including track selection and the per-player allocator, on one policy.
-    override fun onPrepared(playerId: PlayerId) = policy.onPrepared(playerId)
-    override fun onStopped(playerId: PlayerId) = policy.onStopped(playerId)
-    override fun onReleased(playerId: PlayerId) = policy.onReleased(playerId)
-    override fun getAllocator(playerId: PlayerId) = policy.getAllocator(playerId)
-    override fun getBackBufferDurationUs(playerId: PlayerId) = policy.getBackBufferDurationUs(playerId)
-    override fun retainBackBufferFromKeyframe(playerId: PlayerId) =
-        policy.retainBackBufferFromKeyframe(playerId)
-
-    override fun onTracksSelected(
-        parameters: LoadControl.Parameters, groups: TrackGroupArray, selections: Array<out ExoTrackSelection?>
-    ) = policy.onTracksSelected(parameters, groups, selections)
-
-    override fun shouldStartPlayback(parameters: LoadControl.Parameters) =
-        policy.shouldStartPlayback(parameters)
-
-    override fun shouldContinuePreloading(
-        playerId: PlayerId, timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId,
-        bufferedDurationUs: Long
-    ) = policy.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
-
-
+) {
     @Volatile private var requested = ceiling
-    private var applied = 0
 
     fun adjust(cells: Int, bytes: Int) {
         if (wall != (cells > 0)) return
         val perPlayer = if (wall) (heapMiB / (cells.coerceIn(2, 9) * 5)).coerceIn(4, 24) else 32
         requested = minOf(ceiling, bytes.coerceIn(4 * MIB, 32 * MIB), perPlayer * MIB)
-    }
-
-    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
-        val limit = requested
-        if (limit != applied) {
-            buffers.setTargetBufferSize(limit)
-            applied = limit
-        }
-        if (!policy.shouldContinueLoading(parameters)) return false
-        // A single high-bitrate chunk may exceed a tile's soft share. Keep
-        // the decoder eligible to finish startup up to Media3's hard target.
-        val minimum = (1_200_000L * parameters.playbackSpeed.coerceAtLeast(1f)).toLong()
-        return buffers.totalBytesAllocated < limit || parameters.bufferedDurationUs < minimum
+        buffers.setTargetBufferSize(requested)
     }
 
     companion object {
