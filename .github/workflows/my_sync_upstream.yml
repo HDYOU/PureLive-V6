@@ -117,8 +117,9 @@ jobs:
           tmp=/tmp/my-sync
           rm -rf "$tmp"; mkdir -p "$tmp"
 
-          # 本 fork 自己的两个工作流：对齐上游之后要原样放回。
+          # 本 fork 自己的两个工作流 + 工具链版本文件：对齐上游之后要原样放回。
           cp .github/workflows/my-test-build.yml .github/workflows/my_sync_upstream.yml "$tmp"/
+          if [ -f toolchain.env ]; then cp toolchain.env "$tmp"/; fi
 
           # main 内容强制与上游一致。
           git checkout -f -B main origin/main
@@ -127,7 +128,9 @@ jobs:
           # 把 /tmp/my-sync 里的两个工作流回填并提交。
           mkdir -p .github/workflows
           cp "$tmp"/*.yml .github/workflows/
+          if [ -f "$tmp/toolchain.env" ]; then cp "$tmp/toolchain.env" toolchain.env; fi
           git add .github/workflows/my-test-build.yml .github/workflows/my_sync_upstream.yml
+          if [ -f toolchain.env ]; then git add toolchain.env; fi
           if git diff --cached --quiet; then
             echo "::notice::回填后与上游一致，无需提交"
           else
