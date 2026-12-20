@@ -43,6 +43,15 @@ final class DeviceCipher implements SecretBoxStore {
         '本机密钥不可用（' + _detail(error) + '），请重新连接账号或重新填写密码');
   }
 
+  /// Scrubbing is best effort. A buffer handed over by the platform channel is
+  /// a read-only view, and failing to wipe it must never fail a save.
+  static void _wipe(List<int>? data) {
+    if (data == null) return;
+    try {
+      data.fillRange(0,data.length,0);
+    } catch (_) {}
+  }
+
   static Uint8List _binding(String purpose) =>
       Uint8List.fromList(utf8.encode('PureLive/Astra/1/' + purpose));
 
@@ -75,7 +84,7 @@ final class DeviceCipher implements SecretBoxStore {
       // than whatever the fallback tripped over.
       throw _reasoned(fault ?? e);
     } finally {
-      plain.fillRange(0,plain.length,0);
+      _wipe(plain);
     }
   }
 
@@ -101,7 +110,7 @@ final class DeviceCipher implements SecretBoxStore {
       try {
         return utf8.decode(data);
       } finally {
-        data.fillRange(0,data.length,0);
+        _wipe(data);
       }
     } catch (e) {
       throw _reasoned(e);
@@ -232,9 +241,9 @@ Uint8List _dpapi(bool seal,Uint8List data,Uint8List binding) {
       if (result.ref.length == 0) return Uint8List(0);
       return Uint8List.fromList(result.ref.address.asTypedList(result.ref.length));
     } finally {
-      source.ref.address.asTypedList(data.length).fillRange(0,data.length,0);
+      DeviceCipher._wipe(source.ref.address.asTypedList(max(1,data.length)));
       if (result.ref.address != nullptr) {
-        if (!seal) result.ref.address.asTypedList(result.ref.length).fillRange(0,result.ref.length,0);
+        if (!seal) DeviceCipher._wipe(result.ref.address.asTypedList(max(1,result.ref.length)));
         release(result.ref.address.cast());
       }
     }
