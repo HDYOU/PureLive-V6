@@ -38,7 +38,12 @@ final class _BiliLine {
       if (origin==SourceEncoding.candidate) 'candidate'].join('|');
   int get transportRank {
     final source=switch(protocol) {'http_stream'=>0,'http_hls'=>1,_=>2};
-    return source*3+(switch(format) {'flv'=>0,'ts'=>1,_=>2});
+    // Bilibili serves HEVC/AV1 as an enhanced-FLV variant ("minihevc"),
+    // which Media3 cannot demux: the socket opens and then delivers
+    // nothing, so the line is graded as failed and the player falls back
+    // to the AVC rendition. Those codecs are only reliable over HLS.
+    final degraded=codec!='avc' && format=='flv'?6:0;
+    return source*3+(switch(format) {'flv'=>0,'ts'=>1,_=>2})+degraded;
   }
   int get edgeRank=>uri.host.contains('mcdn')?1:0;
   int get fallbackRank=>transportRank*4+(codec=='avc'?0:2)+edgeRank;
