@@ -5,6 +5,11 @@ part of '../astra_presentation.dart';
 // lane measurement, including when the requested outline is disabled.
 double _flightBleed(double pad)=>math.max(0.0,3.0-pad);
 
+/// Names the current ink cache layout. It is part of the cache key, so a change
+/// in how pictures are recorded can never be answered from an older entry, and
+/// a build can be verified by looking for this string in the shipped binary.
+const String kFlightMarksTag = 'astra-flight-marks-1';
+
 /// Pictures contain glyphs and their shadows only. No frame from the stream,
 /// user image, ChatEvent or emote handle belongs to this cache.
 final class _FlightInk {
@@ -58,7 +63,7 @@ final class _FlightInk {
 /// One cache per canvas. The map and the on-screen flights own separate
 /// references, so eviction never invalidates an already scheduled message.
 final class _FlightPrints {
-  final _recent = <(String, TextStyle), _FlightInk>{};
+  final _recent = <(String, TextStyle, String), _FlightInk>{};
   int _bytes = 0;
   static const _byteLimit = 512 * 1024;
   int _countLimit=96;
@@ -75,7 +80,7 @@ final class _FlightPrints {
 
   _FlightInk acquire(String text, TextStyle style, double pad, {required bool reuse}) {
     if (!reuse || text.length > 320) return _FlightInk.record(text, style, pad);
-    final key = (text, style);
+    final key = (text, style, kFlightMarksTag);
     final hit = _recent.remove(key);
     if (hit != null) {
       _recent[key] = hit;
