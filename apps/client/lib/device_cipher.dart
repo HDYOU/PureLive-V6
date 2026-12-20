@@ -15,29 +15,65 @@ final class DeviceCipher implements SecretBoxStore {
   static const _channel = MethodChannel('astra/vault');
   static const _failure = Failure(Problem.unavailable,'本机密钥不可用，请重新连接账号或重新填写密码');
   static const maxSize = 1024 * 1024;
+  /// Envelope kinds. Android prefers the platform keystore and falls back to an
+  /// application-private key file when that channel cannot be used at all, so
+  /// saving a login never depends on a single mechanism. Records already written
+  /// keep their own kind and are read back through it.
+  static const _keystore = 1, _local = 5;
+  /// Why the keystore channel was skipped, kept to name the root cause if the
+  /// fallback fails as well.
+  static Object? _keystoreFault;
+  int get _format => Platform.isAndroid ? _keystore : Platform.isIOS || Platform.isMacOS ? 2 :
+      Platform.isWindows ? 3 : Platform.isLinux ? 4 : 0;
+
   /// The platform store names its refusal; keep that name, it is the only clue
   /// left once the encrypted row cannot be produced or opened.
+  static String _detail(Object error) {
+    final text = error is PlatformException
+        ? [error.code,error.message].whereType<String>().where((s) => s.isNotEmpty).join(': ')
+        : error.toString();
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return '未知原因';
+    return trimmed.length > 160 ? trimmed.substring(0,160) : trimmed;
+  }
+
   static Failure _reasoned(Object error) {
     if (error is Failure) return error;
-    final detail = error is PlatformException
-        ? [error.code,error.message].whereType<String>().where((s) => s.isNotEmpty).join(': ')
-        : error.runtimeType.toString();
-    final text = detail.trim();
-    if (text.isEmpty || text.length > 160) return _failure;
-    return Failure(Problem.unavailable,'本机密钥不可用（' + text + '），请重新连接账号或重新填写密码');
+    return Failure(Problem.unavailable,
+        '本机密钥不可用（' + _detail(error) + '），请重新连接账号或重新填写密码');
   }
-  int get _format => Platform.isAndroid ? 1 : Platform.isIOS || Platform.isMacOS ? 2 :
-      Platform.isWindows ? 3 : Platform.isLinux ? 4 : 0;
+
+  static Uint8List _binding(String purpose) =>
+      Uint8List.fromList(utf8.encode('PureLive/Astra/1/' + purpose));
+
+  static Uint8List _envelope(int kind,Uint8List sealed) =>
+      Uint8List.fromList([0x41,0x53,1,kind,...sealed]);
 
   @override
   Future<Uint8List> seal(String purpose,String value) async {
     final plain = Uint8List.fromList(utf8.encode(value));
     if (plain.length > maxSize) throw _failure;
+    _keystoreFault = null;
     try {
-      final sealed = await _transform(purpose,plain,true);
-      return Uint8List.fromList([0x41,0x53,1,_format,...sealed]);
+      if (Platform.isAndroid) {
+        try {
+          return _envelope(_keystore,await _platformTransform(purpose,plain,true));
+        } on PlatformException catch (e) {
+          _keystoreFault = e;
+        } on MissingPluginException catch (e) {
+          _keystoreFault = e;
+        } on UnsupportedError catch (e) {
+          _keystoreFault = e;
+        }
+        return _envelope(_local,await _localTransform(purpose,plain,true));
+      }
+      return _envelope(_format,await _transform(purpose,plain,true));
     } catch (e) {
-      throw _reasoned(e);
+      final fault = _keystoreFault;
+      _keystoreFault = null;
+      // The keystore already refused, so its reason explains the failure better
+      // than whatever the fallback tripped over.
+      throw _reasoned(fault ?? e);
     } finally {
       plain.fillRange(0,plain.length,0);
     }
@@ -46,9 +82,22 @@ final class DeviceCipher implements SecretBoxStore {
   @override
   Future<String> open(String purpose,Uint8List bytes) async {
     if (bytes.length < 5 || bytes.length > maxSize+65536 || bytes[0] != 0x41 ||
-        bytes[1] != 0x53 || bytes[2] != 1 || bytes[3] != _format) throw _failure;
+        bytes[1] != 0x53 || bytes[2] != 1) throw _failure;
+    final kind = bytes[3];
+    final input = Uint8List.sublistView(bytes,4);
     try {
-      final data = await _transform(purpose,Uint8List.sublistView(bytes,4),false);
+      final Uint8List data;
+      if (kind == _keystore || kind == 2) {
+        data = await _platformTransform(purpose,input,false);
+      } else if (kind == _local) {
+        data = await _localTransform(purpose,input,false);
+      } else if (kind == 3 && Platform.isWindows) {
+        data = _dpapi(false,input,_binding(purpose));
+      } else if (kind == 4 && Platform.isLinux) {
+        data = await _linuxTransform(purpose,input,false);
+      } else {
+        throw _failure;
+      }
       try {
         return utf8.decode(data);
       } finally {
@@ -61,22 +110,67 @@ final class DeviceCipher implements SecretBoxStore {
 
   Future<Uint8List> _transform(String purpose,Uint8List input,bool seal) async {
     if (purpose.isEmpty || purpose.length > 512 || _format == 0) throw _failure;
-    final binding = Uint8List.fromList(utf8.encode('PureLive/Astra/1/' + purpose));
-    if (Platform.isWindows) return _dpapi(seal,input,binding);
-    if (Platform.isLinux) {
-      final key = await _linuxKey(create:seal);
-      final cipher = AesGcm.with256bits();
-      if (seal) {
-        final box = await cipher.encrypt(input,secretKey:key,aad:binding);
-        return Uint8List.fromList(box.concatenation());
-      }
-      final box = SecretBox.fromConcatenation(input,nonceLength:12,macLength:16);
-      return Uint8List.fromList(await cipher.decrypt(box,secretKey:key,aad:binding));
-    }
+    if (Platform.isWindows) return _dpapi(seal,input,_binding(purpose));
+    if (Platform.isLinux) return _linuxTransform(purpose,input,seal);
+    return _platformTransform(purpose,input,seal);
+  }
+
+  Future<Uint8List> _platformTransform(String purpose,Uint8List input,bool seal) async {
+    if (purpose.isEmpty || purpose.length > 512) throw _failure;
     final result = await _channel.invokeMethod<Uint8List>(seal ? 'seal' : 'open',
-      {'binding':binding,'data':input});
+      {'binding':_binding(purpose),'data':input});
     if (result == null) throw _failure;
     return result;
+  }
+
+  Future<Uint8List> _linuxTransform(String purpose,Uint8List input,bool seal) async {
+    final binding = _binding(purpose);
+    final key = await _linuxKey(create:seal);
+    final cipher = AesGcm.with256bits();
+    if (seal) {
+      final box = await cipher.encrypt(input,secretKey:key,aad:binding);
+      return Uint8List.fromList(box.concatenation());
+    }
+    final box = SecretBox.fromConcatenation(input,nonceLength:12,macLength:16);
+    return Uint8List.fromList(await cipher.decrypt(box,secretKey:key,aad:binding));
+  }
+
+  /// Fallback for an unusable platform keystore. The key lives inside the
+  /// application's private directory, which the platform already isolates from
+  /// other applications.
+  Future<Uint8List> _localTransform(String purpose,Uint8List input,bool seal) async {
+    final binding = _binding(purpose);
+    final key = await _fileKey(create:seal);
+    final cipher = AesGcm.with256bits();
+    if (seal) {
+      final box = await cipher.encrypt(input,secretKey:key,aad:binding);
+      return Uint8List.fromList(box.concatenation());
+    }
+    final box = SecretBox.fromConcatenation(input,nonceLength:12,macLength:16);
+    return Uint8List.fromList(await cipher.decrypt(box,secretKey:key,aad:binding));
+  }
+
+  Future<SecretKey> _fileKey({required bool create}) async {
+    final path = File(root.path + '/.device-key-soft-v1');
+    if (create && !await path.exists()) {
+      await root.create(recursive:true);
+      final random = Random.secure();
+      final fresh = List<int>.generate(32,(_) => random.nextInt(256));
+      final staging = File(path.path + '.new');
+      try {
+        await staging.writeAsBytes(fresh,flush:true);
+        await staging.rename(path.path);
+      } on FileSystemException {
+        // A concurrent writer already published a key; reuse that one.
+      } finally {
+        if (await staging.exists()) await staging.delete();
+      }
+    }
+    final stat = await path.stat();
+    if (stat.size != 32) throw const Failure(Problem.unavailable,'本机密钥文件不可用');
+    final bytes = await path.readAsBytes();
+    if (bytes.length != 32) throw const Failure(Problem.unavailable,'本机密钥文件不可用');
+    return SecretKey(bytes);
   }
 
   Future<SecretKey> _linuxKey({required bool create}) async {
