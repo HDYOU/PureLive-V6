@@ -260,7 +260,7 @@ internal class VideoSessions(private val context: Context, private val engine: F
                 }
                 if (hardware) choices else choices.filter { it.softwareOnly }
             }
-            ExoPlayer.Builder(context, renderer).setLoadControl(load).build()
+            ExoPlayer.Builder(context, renderer).setLoadControl(load.control).build()
         }
         val defaults = player.trackSelectionParameters
         fun stopForReuse() {
