@@ -1,6 +1,6 @@
 name: astra
 publish_to: none
-version: 6.3.0-dev.17+6316
+version: 6.3.0-dev.18+6317
 environment:
   sdk: ^3.14.3
 dependencies:
