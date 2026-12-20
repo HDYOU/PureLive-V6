@@ -278,17 +278,21 @@ class AccountBook {
 
   // [follow] exists because the passport answers a renewal with a redirect
   // before it sets the new session cookies; the hop's Set-Cookie counts too.
-  static Future<({String body,List<Cookie> cookies,int status})> _request(Uri endpoint,
-      {String? cookie,String? origin,bool follow = false}) async {
+  // [tolerateRedirect] hands back whatever a redirect did set instead of
+  // throwing, so a renewal can still use a session the hop already issued.
+  static Future<({String body,List<Cookie> cookies,int status,String? hop})> _request(Uri endpoint,
+      {String? cookie,String? origin,bool follow = false,bool tolerateRedirect = false}) async {
     final http = HttpClient()..connectionTimeout=const Duration(seconds:9);
     final jar = <String,Cookie>{};
     var target = endpoint, status = 0;
+    String? hop;
     try {
-      for (var hop = 0; hop <= 4; hop++) {
+      for (var hopCount = 0; hopCount <= 4; hopCount++) {
         final req = await http.getUrl(target);
         req.followRedirects = false;
         req.headers.set(HttpHeaders.userAgentHeader,'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/146.0.0.0 Safari/537.36');
-        if (cookie != null && hop == 0) req.headers.set(HttpHeaders.cookieHeader,cookie);
+        // Same-site hops stay on one origin, so they keep the same cookie.
+        if (cookie != null) req.headers.set(HttpHeaders.cookieHeader,cookie);
         if (origin != null) {
           req.headers.set('Origin',origin);
           req.headers.set(HttpHeaders.refererHeader,origin + '/');
@@ -301,10 +305,20 @@ class AccountBook {
           throw const Failure(Problem.login,'平台未确认登录状态，请重新登录');
         }
         if (reply.statusCode >= 300 && reply.statusCode < 400) {
-          final location = reply.headers.value(HttpHeaders.locationHeader);
+          final raw = reply.headers.value(HttpHeaders.locationHeader);
           await reply.drain<void>();
-          final next = location == null ? null : Uri.tryParse(location);
-          if (follow && next != null && _sameSite(target, next) && hop < 4) { target = next; continue; }
+          // A Location is usually relative, so it can only be resolved against
+          // the hop that sent it; a plain http address is upgraded, not dropped.
+          final parsed = raw == null ? null : Uri.tryParse(raw);
+          var next = parsed == null ? null : target.resolveUri(parsed);
+          if (next != null && next.scheme == 'http') {
+            final secure = next.replace(scheme:'https',port:443);
+            if (_sameSite(target, secure)) next = secure;
+          }
+          hop = next?.toString();
+          if (hop != null && hop.length > 200) hop = hop.substring(0, 200);
+          if (follow && next != null && _sameSite(target, next) && hopCount < 4) { target = next; continue; }
+          if (tolerateRedirect) return (body:'',cookies:jar.values.toList(),status:status,hop:hop);
           break;
         }
         if (reply.statusCode != 200) {
@@ -313,7 +327,7 @@ class AccountBook {
         }
         final output = _LimitedBytes(4194304);
         await for (final data in reply.timeout(const Duration(seconds:8))) { output.add(data); }
-        return (body:utf8.decode(output.buffer.takeBytes(),allowMalformed:true),cookies:jar.values.toList(),status:status);
+        return (body:utf8.decode(output.buffer.takeBytes(),allowMalformed:true),cookies:jar.values.toList(),status:status,hop:hop);
       }
     } on Failure { rethrow; }
     catch (_) { throw const Failure(Problem.transport,'连接登录服务失败，已保留本机记录'); }
@@ -531,7 +545,7 @@ class AccountBook {
     final reply = await _request(Uri.https('passport.douyu.com','/lapi/passport/iframe/safeAuth',{
       'client_id':'1','t':instant,'_':instant,'callback':'axiosJsonpCallback',
     }),cookie:cookieHeader({'dy_did':profile.device,'LTP0':profile.renewal}),
-        origin:'https://www.douyu.com',follow:true);
+        origin:'https://www.douyu.com',follow:true,tolerateRedirect:true);
     final updated = {...profile.cookies};
     bool changed = false;
     String renewal = profile.renewal;
@@ -551,8 +565,9 @@ class AccountBook {
       // The passport answers a dead LTP0 with a 200 and error:1; quoting its
       // own words is the difference between "retry" and "log in again".
       final said = RegExp(r'"msg"\s*:\s*"([^"]{1,120})"').firstMatch(reply.body)?.group(1);
+      final where = reply.hop == null ? '' : '，跳转到了 ' + reply.hop!;
       throw Failure(Problem.unavailable,'斗鱼没有返回新的登录状态，已保留上一次记录（HTTP ' +
-          reply.status.toString() + '，收到 ' + reply.cookies.length.toString() + ' 个 Cookie' +
+          reply.status.toString() + where + '，收到 ' + reply.cookies.length.toString() + ' 个 Cookie' +
           (said == null ? '' : '，平台说：' + said) + '）');
     }
     await submit('douyu',cookieHeader(updated),device:profile.device,renewal:renewal,revisionAt:revisionAt);
