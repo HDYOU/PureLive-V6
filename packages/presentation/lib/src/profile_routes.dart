@@ -25,7 +25,8 @@ extension _ProfileRoutes on _ClientState {
       // journal, particularly its clear-all action.
       if (raw is! Room || !_canReadRoomJournal(store,raw)) return null;
       final page=_historyDestination(journal:true,room:raw);
-      return MaterialPageRoute<void>(settings:RouteSettings(name:path),builder:(_)=>page);
+      return MaterialPageRoute<void>(settings:RouteSettings(name:path),
+          builder:(ctx)=>_backdrop(ctx,page));
     }
     // A standalone catalogue owns its filters and stays underneath the
     // player. The in-room picker instead returns a typed Room to its caller.
@@ -74,7 +75,21 @@ extension _ProfileRoutes on _ClientState {
     };
     final page=target;
     if (page==null) return null;
-    return MaterialPageRoute<void>(settings:RouteSettings(name:path),builder:(_)=>page);
+    return MaterialPageRoute<void>(settings:RouteSettings(name:path),
+        builder:(ctx)=>_backdrop(ctx,page));
+  }
+
+  // A pushed page is filled with its own Scaffold sheet. Painting the chosen
+  // background inside the route keeps it visible there without depending on
+  // how the page shell itself is tinted.
+  Widget _backdrop(BuildContext context,Widget page) {
+    final scene=s.wallpapers.current();
+    if (scene==null || tv) return page;
+    return Stack(fit:StackFit.expand,children:[
+      ColoredBox(color:Theme.of(context).colorScheme.surface),
+      _WallpaperLayer(s,scene),
+      page,
+    ]);
   }
 
   Widget _settingsDestination({required bool chat})=>Builder(builder:(ctx) {
