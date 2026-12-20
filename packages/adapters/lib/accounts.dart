@@ -326,14 +326,22 @@ class AccountBook {
     bool oneOf(Iterable<String> keys) => keys.any((k) => fields[k]?.isNotEmpty == true);
     const missing = Failure(Problem.login,'未检测到有效的登录字段，请在平台登录后再试');
     if (id == 'douyu') {
-      renewal = renewal.trim().isEmpty ? fields.remove('LTP0') ?? '' : renewal.trim();
+      // The renewal credentials are read out of the pasted cookie itself, the
+      // way upstream does it: LTP0 plus the login's dy_did. The advanced fields
+      // only override what is found here.
+      renewal = renewal.trim().isEmpty
+          ? fields.remove('LTP0') ?? fields.remove('ltp0') ?? '' : renewal.trim();
       fields.remove('LTP0');
+      fields.remove('ltp0');
       device = device.trim().isEmpty ? fields['dy_did'] ?? fields['acf_did'] ?? '' : device.trim();
       if (device.isNotEmpty && !RegExp(r'^[a-zA-Z0-9_-]{6,128}$').hasMatch(device)) {
         throw const Failure(Problem.malformed,'设备标识格式有误');
       }
-      if (renewal.isNotEmpty && (device.isEmpty || !RegExp(r'^[^\s;\x00-\x1f\x7f]{1,8192}$').hasMatch(renewal))) {
-        throw const Failure(Problem.malformed,'续期信息和设备标识需要来自同一次登录');
+      // Half a credential cannot renew. Keep the login and drop the unusable
+      // half instead of refusing the whole save.
+      if (renewal.isEmpty || device.isEmpty ||
+          !RegExp(r'^[^\s;\x00-\x1f\x7f]{1,8192}$').hasMatch(renewal)) {
+        renewal = '';
       }
       if (!oneOf(_douyuTokens)) throw missing;
       final end = _expires(fields);

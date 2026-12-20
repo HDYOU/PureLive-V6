@@ -279,8 +279,12 @@ class _AccountEditorState extends State<_AccountEditor> {
     final state = p.expired?'登录已过期':p.confirmed ? '已验证 · ' + p.title : '仅核对了本机字段，平台登录状态待确认';
     // Renewal needs a security cookie the identity token does not carry; say so
     // at save time instead of only when the button is pressed.
-    if (id == 'douyu' && !p.expired && !p.renewable) {
-      return state + '；资料里没有 LTP0 与 dy_did，自动续期不可用';
+    if (id == 'douyu' && !p.expired) {
+      // Say what the save actually found, so "renewal unavailable" is never
+      // mistaken for a broken button.
+      return state + (p.renewable
+          ? '；已从 Cookie 自动读取 LTP0 与 dy_did，可自动续期'
+          : '；Cookie 里没有同时找到 LTP0 与 dy_did，自动续期不可用（用内置浏览器登录会带上，手动复制需包含 HttpOnly 这两项）');
     }
     return state;
   }
