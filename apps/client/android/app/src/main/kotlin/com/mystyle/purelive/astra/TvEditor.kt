@@ -121,9 +121,16 @@ internal class TvEditor(
             setSelection(length())
         }
         val margin = (24 * activity.resources.displayMetrics.density).toInt()
+        // compileSdk 37 移除了 setView(view, 左右, 上, 右, 下) 这个五参重载，
+        // 改用一个带内边距的容器承载输入框，保持原来 24dp/12dp/24dp/0 的留白。
+        val fieldBox = android.widget.FrameLayout(field.context).apply {
+            setPadding(margin, margin / 2, margin, 0)
+            addView(field)
+        }
         val dialog = builder
             .setOnKeyListener { _, _, event -> observeBack(event, backWindow, false) }
             .setTitle(call.argument<String>("title"))
+            .setView(fieldBox)
             .setPositiveButton(SystemLabels["确定"], null)
             .setNegativeButton(SystemLabels["取消"], null)
             .create()
