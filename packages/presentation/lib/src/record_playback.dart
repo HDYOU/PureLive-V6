@@ -122,7 +122,7 @@ extension _LocalRecordNavigation on _Playing {
         report('录制文件已变化，请刷新后再试');
         return;
       }
-      final target=jobs.archive.open(latest);
+      final target=jobs.archive.open(latest!);
       opened=target;
       await jobs.hold(latest,()=>switchTo(target,keepPaused:session.stage==Stage.paused));
     } on Failure catch(error) {
