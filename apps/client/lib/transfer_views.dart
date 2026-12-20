@@ -450,9 +450,11 @@ extension _BackupFileSource on Host {
     Directory? directory;
     if (source==2) {
       final chosen=await FilePicker.pickDirectory(dialogTitle:'选择备份所在文件夹',
-        initialDirectory:await _lastDirectory(rememberDirectory));
+        initialDirectory:await _lastDirectory('backupDirectory'));
       if (chosen==null) return null;
-      if (chosen.scheme=='file' && chosen.path.isNotEmpty) directory=Directory.fromUri(chosen);
+      final chosenPath=chosen.toFilePath();
+      if (chosenPath.isEmpty) return null;
+      directory=Directory(chosenPath);
     } else {
       directory=await getDownloadsDirectory();
     }

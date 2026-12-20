@@ -7,13 +7,11 @@ extension _LegacyFileLabel on LegacyDataFile {
 
 extension _LocalMigration on Host {
   Future<void> _openLegacyDirectory(BuildContext context) async {
-    final folder=await FilePicker.pickDirectory(dialogTitle:ClientWords.of(context,'选择旧版资料目录'));
-    if (folder==null || !context.mounted || !recorder.owner || ModalRoute.isCurrentOf(context)==false) return;
-    if (folder.scheme!='file' || folder.path.isEmpty) {
-      notice(context,ClientWords.of(context,'未找到旧版资料。也可直接选择数据库或 Hive 文件。'));
-      return;
-    }
-    final source=Directory.fromUri(folder);
+    final picked=await FilePicker.pickDirectory(dialogTitle:ClientWords.of(context,'选择旧版资料目录'));
+    if (picked==null || !context.mounted) return;
+    final folder=picked.toFilePath();
+    if (folder.isEmpty) return;
+    final source=Directory(folder);
     if (!source.isAbsolute) throw const FormatException('目录无效');
     final root=Directory(await source.resolveSymbolicLinks());
     final candidates=await LegacyDataFile.find(root);
