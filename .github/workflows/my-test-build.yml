@@ -610,27 +610,59 @@ jobs:
         run: |
           MANIFEST="apps/client/android/app/build.gradle.kts"
           if [ -f "$MANIFEST" ]; then
-            if grep -q 'useLegacyPackaging' "$MANIFEST"; then
-            echo "⚠️ extractNativeLibs 已存在，跳过"
-            else
-              # 使用临时文件方式，避免 sed i/a 的兼容性问题
-              awk '
-              /^[[:space:]]*signingConfigs[[:space:]]*\{/ && !done {
-                  match($0, /^[[:space:]]*/)
-                  indent = substr($0, 1, RLENGTH)
-                  print indent "packaging {"
-                  print indent "    jniLibs {"
-                  print indent "        useLegacyPackaging = true"
-                  print indent "    }"
-                  print indent "}"
-                  print ""
-                  done = 1
-              }
-              { print }
-               ' "$MANIFEST" > "${MANIFEST}.tmp" && mv "${MANIFEST}.tmp" "$MANIFEST"
-               echo "✅ 已添加 useLegacyPackaging=\"true\""
-              fi
-              grep -A5 -B5 "useLegacyPackaging" "$MANIFEST"
+            python3 - "$MANIFEST" <<'PY'
+          import io, re, sys
+          p = sys.argv[1]
+          s = io.open(p, encoding='utf-8').read()
+          added = []
+
+          def inject(block):
+              global s
+              new, n = re.subn(r'(?m)^(android \{\n)', lambda m: m.group(1) + block, s, count=1)
+              s = new
+              return n
+
+          # 每次插到 android { 之后，所以后注入的排在更前面：
+          # 依次注入 packaging -> buildTypes -> signingConfigs，最终顺序为
+          # signingConfigs / buildTypes / packaging（signingConfigs 必须先声明）。
+          if 'useLegacyPackaging' not in s:
+              if inject('    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n'):
+                  added.append('useLegacyPackaging')
+
+          if 'buildTypes' not in s:
+              bt = (
+                  '    buildTypes {\n'
+                  '        release {\n'
+                  '            signingConfig = signingConfigs.getByName("release")\n'
+                  '        }\n'
+                  '    }\n'
+              )
+              if inject(bt):
+                  added.append('buildTypes')
+
+          if 'create("release")' not in s:
+              cfg = (
+                  '    signingConfigs {\n'
+                  '        create("release") {\n'
+                  '            val ks = rootProject.file("key.properties")\n'
+                  '            if (ks.exists()) {\n'
+                  '                val props = java.util.Properties()\n'
+                  '                ks.inputStream().use { props.load(it) }\n'
+                  '                storeFile = file(props.getProperty("storeFile"))\n'
+                  '                storePassword = props.getProperty("storePassword")\n'
+                  '                keyAlias = props.getProperty("keyAlias")\n'
+                  '                keyPassword = props.getProperty("keyPassword")\n'
+                  '            }\n'
+                  '        }\n'
+                  '    }\n'
+              )
+              if inject(cfg):
+                  added.append('signingConfigs')
+
+          io.open(p, 'w', encoding='utf-8').write(s)
+          print('patched:' + (','.join(added) if added else '无（已存在，跳过）'))
+          PY
+            grep -n "useLegacyPackaging\|signingConfigs\|buildTypes" "$MANIFEST"
           else
             echo "⚠️ $MANIFEST 不存在，跳过"
           fi
