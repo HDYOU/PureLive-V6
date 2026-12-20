@@ -254,8 +254,12 @@ final class Huya implements StatusSource, AreaSource, VariantSource, PreferredPl
         final url=_img(row['url']);
         if(url==null || url.userInfo.isNotEmpty || url.host.isEmpty || url.hasFragment ||
             url.pathSegments.isEmpty || url.pathSegments.last.isEmpty) continue;
-        final link=url.scheme=='http'?url.replace(scheme:'https'):url;
-        feeds.add((link,kind,_str(row['cdnType'])));
+        // Keep the scheme the platform signed. Huya's HLS CDN answers 403 on
+        // TLS for the same signed path that returns the playlist over plain
+        // HTTP, so an unconditional upgrade turns working lines into dead
+        // ones. The Android network policy allows cleartext for huya.com.
+        if (url.scheme!='http' && url.scheme!='https') continue;
+        feeds.add((url,kind,_str(row['cdnType'])));
       }
     }
     // Prefer a separately listed original. Otherwise request a fresh
@@ -303,7 +307,10 @@ final class Huya implements StatusSource, AreaSource, VariantSource, PreferredPl
       final codes=switch ((format,codec)) {
         ('flv','h265') => const ['265','264'],
         ('flv','auto') => const ['264','265'],
-        ('hls',_) || (_,'h264') => const ['264'],
+        // An HLS signature already names its rendition; an extra codec
+        // parameter invalidates it on some rooms (403). FLV keeps the
+        // explicit choice.
+        ('flv','h264') => const ['264'],
         _ => const [null],
       };
       for(final requested in codes) {
