@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "发布 Release 的 Tag（留空则读取 apps/pure_live/pubspec.yaml 的版本）"
+        description: "发布 Release 的 Tag（留空则读取 apps/client/pubspec.yaml 的版本）"
         required: false
       ssh:
         description: "SSH connection to Actions"
@@ -158,7 +158,7 @@ jobs:
 
             # 合并其他分支时，这些路径保留当前分支的版本：
             # .github 是 workflow，docs 是文档，fixtures 是测试样本，
-            # test/ 是任意层级的测试代码（apps/pure_live/test、packages/*/test），
+            # test/ 是任意层级的测试代码（apps/client/test、packages/*/test），
             # .monkeycode/ 是本地工具目录，任意层级的 *.md（README.md、
             # PULL_REQUEST.md 之类）是仓库自己的说明，都不该由别的分支带进来。
             EXCLUDED_RE='^(.github|docs|fixtures|\.monkeycode)/'
@@ -290,7 +290,7 @@ jobs:
           # assets/version.json 只是上个发布留在仓库里的生成物，读它会让
           # 测试构建一直用旧版本号，因此只作为缺失时的兜底。
           version_text = ""
-          with open("apps/pure_live/pubspec.yaml", encoding="utf-8") as file:
+          with open("apps/client/pubspec.yaml", encoding="utf-8") as file:
               for line in file:
                   if line.startswith("version:"):
                       version_text = line.split(":", 1)[1].strip()
@@ -497,7 +497,7 @@ jobs:
             x86_64)      triple=x86_64-linux-android;    cprefix=x86_64-linux-android ;;
             *) echo "::error::未知 ABI $abi"; exit 1 ;;
           esac
-          # 与 apps/pure_live 的 minSdk 对齐：NDK 里的 clang 包装器按 API 命名。
+          # 与 apps/client 的 minSdk 对齐：NDK 里的 clang 包装器按 API 命名。
           api=26
           ndk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/ndk/${{ steps.sdkver.outputs.ndk }}"
           bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -575,15 +575,15 @@ jobs:
 
       - name: 创建 key.properties
         run: |
-          echo "storeFile=${{ steps.android_keystore.outputs.filePath }}" > apps/pure_live/android/key.properties
-          echo "storePassword=${{ secrets.STORE_PASSWORD }}" >> apps/pure_live/android/key.properties
-          echo "keyPassword=${{ secrets.KEY_PASSWORD }}" >> apps/pure_live/android/key.properties
-          echo "keyAlias=${{ secrets.KEY_ALIAS }}" >> apps/pure_live/android/key.properties
+          echo "storeFile=${{ steps.android_keystore.outputs.filePath }}" > apps/client/android/key.properties
+          echo "storePassword=${{ secrets.STORE_PASSWORD }}" >> apps/client/android/key.properties
+          echo "keyPassword=${{ secrets.KEY_PASSWORD }}" >> apps/client/android/key.properties
+          echo "keyAlias=${{ secrets.KEY_ALIAS }}" >> apps/client/android/key.properties
 
       # ====================== 自动修改 ：AndroidManifest 添加 extractNativeLibs="true" ======================
       - name: Add extractNativeLibs="true" to AndroidManifest.xml
         run: |
-          MANIFEST="apps/pure_live/android/app/src/main/AndroidManifest.xml"
+          MANIFEST="apps/client/android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
             if grep -q 'android:extractNativeLibs' "$MANIFEST"; then
             echo "⚠️ extractNativeLibs 已存在，跳过"
@@ -608,7 +608,7 @@ jobs:
       # ====================== 自动修改 压缩 apk 包 ======================
       - name: 压缩 apk 包
         run: |
-          MANIFEST="apps/pure_live/android/app/build.gradle.kts"
+          MANIFEST="apps/client/android/app/build.gradle.kts"
           if [ -f "$MANIFEST" ]; then
             if grep -q 'useLegacyPackaging' "$MANIFEST"; then
             echo "⚠️ extractNativeLibs 已存在，跳过"
@@ -638,7 +638,7 @@ jobs:
       # ====================== 自动修改  修改 android 包名 ======================
       - name: 修改 android 包名
         run: |
-          MANIFEST="apps/pure_live/android/app/build.gradle.kts"
+          MANIFEST="apps/client/android/app/build.gradle.kts"
           if [ -f "$MANIFEST" ]; then
             if grep -q "com.mystyle.purelive.you.v5" "$MANIFEST"; then
             echo "⚠️ com.mystyle.purelive.you.v5 包名 已存在，跳过"
@@ -654,7 +654,7 @@ jobs:
        # ====================== 自动修改  解析播放链接 hevc 编码 ======================
       - name: 解析播放链接 hevc 编码增强解析
         run: |
-          MANIFEST="apps/pure_live/lib/shared/rooms/playback_lines.dart"
+          MANIFEST="apps/client/lib/shared/rooms/playback_lines.dart"
           if [ -f "$MANIFEST" ]; then
             if grep -q "hevc|codec=265|" "$MANIFEST"; then
             echo "⚠️ codec=265 已存在，跳过"
@@ -680,7 +680,7 @@ jobs:
           # 这里改成显式清单：只有 wrapper、pubspec.lock 或 salt 变了才换 key。
           # 需要强制重建缓存时改 .github/ci-cache-salt.txt 的内容即可。
           cache-dependency-path: |
-            apps/pure_live/android/gradle/wrapper/gradle-wrapper.properties
+            apps/client/android/gradle/wrapper/gradle-wrapper.properties
             pubspec.lock
             .github/ci-cache-salt.txt
           
@@ -699,8 +699,8 @@ jobs:
         run: |
           set -euo pipefail
           grep -E '^FLUTTER_VERSION=' toolchain.env >> "$GITHUB_ENV"
-          version=$(sed -n 's/^version: \([0-9.]*\)+\([0-9]*\)$/\1/p' apps/pure_live/pubspec.yaml)
-          build=$(sed -n 's/^version: \([0-9.]*\)+\([0-9]*\)$/\2/p' apps/pure_live/pubspec.yaml)
+          version=$(sed -n 's/^version: \([0-9][0-9A-Za-z.-]*\)+\([0-9]*\)$/\1/p' apps/client/pubspec.yaml)
+          build=$(sed -n 's/^version: \([0-9][0-9A-Za-z.-]*\)+\([0-9]*\)$/\2/p' apps/client/pubspec.yaml)
           echo "name=PureLive-$version-$build" >> "$GITHUB_OUTPUT"
 
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -725,13 +725,17 @@ jobs:
           set -euo pipefail
           # Reset the SDK's tracked files to HEAD (cache may leave stray modifications)
           # git -C "$(dirname "$(dirname "$(which flutter)")")" reset --hard
-          python3 tools/flutter_sdk/prepare.py --apply --bootstrap-tests
-          python3 tools/flutter_sdk/prepare.py --test
+          if [ -f tools/flutter_sdk/prepare.py ]; then
+            python3 tools/flutter_sdk/prepare.py --apply --bootstrap-tests
+            python3 tools/flutter_sdk/prepare.py --test
+          else
+            echo "::notice::本仓库无 tools/flutter_sdk/prepare.py，跳过 SDK 补丁"
+          fi
           flutter --version
           flutter pub get
           # 一次把 Android 三个 ABI 的引擎产物都备齐，省得每个 job 各自去要
           flutter precache --android
-          bash tools/ffmpeg_kit/fetch.sh android
+          if [ -f tools/ffmpeg_kit/fetch.sh ]; then bash tools/ffmpeg_kit/fetch.sh android; else echo "::notice::本仓库无 tools/ffmpeg_kit/fetch.sh，跳过预编译包下载"; fi
 
       # flutter build apk 不认 -x / --parallel 这类 gradle 参数，但 Gradle 会自动加载
       # $GRADLE_USER_HOME/init.d 下的初始化脚本，于是"跳过哪些任务"就写在那里：
@@ -848,7 +852,7 @@ jobs:
           echo "初始化脚本已写入: $GH/init.d/ci-abi.gradle"
 
       - name: 打包 APK
-        working-directory: apps/pure_live
+        working-directory: apps/client
         env:
           # CI runners are ephemeral, so the configuration cache would be
           # stored but never reused. With android/gradle.properties keeping
@@ -872,7 +876,7 @@ jobs:
           # 不带偏移的 base，偏移交给 flutter 加：arm64 的包仍然是 5149+2000=7149，
           # 和以前发出去的版本号对得上，装过旧包的设备照样能升。手动再加一次偏移会变成
           # 双倍（arm64 就成 9149），下面校验步骤期望的是 base+offset，正好挡住这种错。
-          base=$(sed -n 's/^version: [0-9.]*+\([0-9]*\)$/\1/p' pubspec.yaml)
+          base=$(sed -n 's/^version: [0-9][0-9A-Za-z.-]*+\([0-9]*\)$/\1/p' pubspec.yaml)
           build_number=$base
           echo "versionCode = $base（ABI 偏移由 --split-per-abi 追加）"
 
@@ -918,7 +922,7 @@ jobs:
       - name: 剔除其他架构的原生库并重新签名
         if: success()
         shell: bash
-        working-directory: apps/pure_live
+        working-directory: apps/client
         run: |
           set -euo pipefail
           abi="${{ matrix.abi }}"
@@ -942,13 +946,13 @@ jobs:
       - name: 校验 APK 只含目标 ABI
         if: success()
         shell: bash
-        working-directory: apps/pure_live
+        working-directory: apps/client
         run: |
           set -euo pipefail
           abi="${{ matrix.abi }}"
           shopt -s nullglob
           bt="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools/${{ steps.sdkver.outputs.build_tools }}"
-          base=$(sed -n 's/^version: [0-9.]*+\([0-9]*\)$/\1/p' pubspec.yaml)
+          base=$(sed -n 's/^version: [0-9][0-9A-Za-z.-]*+\([0-9]*\)$/\1/p' pubspec.yaml)
           case "$abi" in
             armeabi-v7a) offset=1000 ;;
             arm64-v8a)   offset=2000 ;;
@@ -986,7 +990,7 @@ jobs:
       - name: 重命名 APK（应用名-版本-架构）
         if: success()
         shell: bash
-        working-directory: apps/pure_live
+        working-directory: apps/client
         run: |
           set -euo pipefail
           src=build/app/outputs/flutter-apk
@@ -1038,7 +1042,7 @@ jobs:
             }
           }
           GRADLE
-          cd apps/pure_live/android
+          cd apps/client/android
           set +e
           # 仓库里开着 configuration cache 且 problems=fail，而 CI 自己的
           # init.d 脚本注册了 TaskExecutionGraph 监听器，配置缓存会直接判定
@@ -1168,7 +1172,7 @@ jobs:
           # wrapper 指定的那个版本用得上（现在这个仓库是 <version>-all，比 -bin 大）。
           # 其余版本直接删，顺带把下载缓存里对应的 zip 一并清掉。
           gver=$(sed -nE 's#.*/gradle-([0-9][0-9.]*)-[a-z]*\.zip.*#\1#p' \
-            apps/pure_live/android/gradle/wrapper/gradle-wrapper.properties)
+            apps/client/android/gradle/wrapper/gradle-wrapper.properties)
           if [ -n "${gver:-}" ] && [ -d "$GH/wrapper/dists" ]; then
             before_dists=$(du -sm "$GH/wrapper/dists" 2>/dev/null | cut -f1)
             removed=""
@@ -1221,7 +1225,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: artifact-android-${{ matrix.abi }}
-          path: apps/pure_live/build/app/outputs/flutter-apk/*.apk
+          path: apps/client/build/app/outputs/flutter-apk/*.apk
           retention-days: 7
           compression-level: 0
 
@@ -1410,8 +1414,8 @@ jobs:
         run: |
           set -euo pipefail
           grep -E '^FLUTTER_VERSION=' toolchain.env >> "$GITHUB_ENV"
-          version=$(sed -n 's/^version: \([0-9.]*\)+\([0-9]*\)$/\1/p' apps/pure_live/pubspec.yaml)
-          build=$(sed -n 's/^version: \([0-9.]*\)+\([0-9]*\)$/\2/p' apps/pure_live/pubspec.yaml)
+          version=$(sed -n 's/^version: \([0-9][0-9A-Za-z.-]*\)+\([0-9]*\)$/\1/p' apps/client/pubspec.yaml)
+          build=$(sed -n 's/^version: \([0-9][0-9A-Za-z.-]*\)+\([0-9]*\)$/\2/p' apps/client/pubspec.yaml)
           echo "name=PureLive-$version-$build" >> "$GITHUB_OUTPUT"
 
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -1424,24 +1428,28 @@ jobs:
       - name: Packages and native bundles
         run: |
           set -euo pipefail
-          python3 tools/flutter_sdk/prepare.py --apply --bootstrap-tests
-          python3 tools/flutter_sdk/prepare.py --test
+          if [ -f tools/flutter_sdk/prepare.py ]; then
+            python3 tools/flutter_sdk/prepare.py --apply --bootstrap-tests
+            python3 tools/flutter_sdk/prepare.py --test
+          else
+            echo "::notice::本仓库无 tools/flutter_sdk/prepare.py，跳过 SDK 补丁"
+          fi
           flutter --version
           flutter pub get --enforce-lockfile
-          bash tools/ffmpeg_kit/fetch.sh linux
+          if [ -f tools/ffmpeg_kit/fetch.sh ]; then bash tools/ffmpeg_kit/fetch.sh linux; else echo "::notice::本仓库无 tools/ffmpeg_kit/fetch.sh，跳过预编译包下载"; fi
 
       - name: 启用 Flutter Linux
         run: flutter config --enable-linux-desktop 
 
       - name: Install fastforge
-        working-directory: apps/pure_live
+        working-directory: apps/client
         run: dart pub global activate fastforge
         
       - name: 配置 fastforge 文件
         run: |
-          mkdir -p apps/pure_live/linux/packaging/deb
+          mkdir -p apps/client/linux/packaging/deb
           
-          cat > apps/pure_live/linux/packaging/deb/make_config.yaml <<'EOF'
+          cat > apps/client/linux/packaging/deb/make_config.yaml <<'EOF'
           display_name: 纯粹直播
           package_name: pure-live
           maintainer:
@@ -1464,10 +1472,10 @@ jobs:
           startup_notify: true
           EOF
           
-          cat apps/pure_live/linux/packaging/deb/make_config.yaml
+          cat apps/client/linux/packaging/deb/make_config.yaml
 
       - name: 打包 Linux
-        working-directory: apps/pure_live
+        working-directory: apps/client
         run: fastforge package --platform linux --targets deb,zip --skip-clean
 
       - name: 上传 Linux 安装包
@@ -1475,8 +1483,8 @@ jobs:
         with:
           name: artifact-linux
           path: |
-            apps/pure_live/dist/**/*.deb
-            apps/pure_live/dist/**/*.zip
+            apps/client/dist/**/*.deb
+            apps/client/dist/**/*.zip
           retention-days: 7
           compression-level: 0
 
