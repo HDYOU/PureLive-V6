@@ -462,17 +462,28 @@ final class Lanes<T> {
       final local=_local.isNotEmpty;
       if (!local && (localOnly || remoteVisible>=maximum)) break;
       final p=(local?_local:_urgent.isNotEmpty?_urgent:_waiting).removeFirst();
+      // Fill the rows from the top down. Picking whichever row happens to
+      // leave the widest gap scatters consecutive messages over the whole
+      // screen, and rows that start together but move at different speeds read
+      // as a slanted, ragged wall of text. Staying on the topmost row that has
+      // room keeps every row in order; the per-row speed ceiling still stops a
+      // follower from catching its leader.
       int best=-1;
       bool preferred=false;
       for (var lane=0;lane<count;lane++) {
         final end=_ends[lane];
         if (end<0) continue;
         final clear=preferLane?.call(p.value,lane)??true;
-        if (best<0 || (clear && !preferred) || (clear==preferred && end<_ends[best])) {
+        if (best<0) {
           best=lane;
           preferred=clear;
-          if (clear && end==0) break;
+          continue;
         }
+        if (clear!=preferred) {
+          if (clear) { best=lane; preferred=true; }
+          continue;
+        }
+        if (lane<best) best=lane;
       }
       _ends[best]=-1;
       available--;
