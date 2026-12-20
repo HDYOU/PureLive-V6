@@ -222,7 +222,7 @@ final class DesktopShell implements DesktopHost,LocalizedTray,DesktopCloseFeedba
       final key=RoomId(tuple.first as String,tuple.last as String);
       if (!_shareable(key)) return null;
       catalog.lookup(key.source,Capability.playback);
-      return Room(key,name:key.value,title:'',status:key.source=='replay'?Broadcast.replay:Broadcast.unknown);
+      return Room(key,name:key.value,title:key.value,status:key.source=='replay'?Broadcast.replay:Broadcast.unknown);
     } catch (_) {
       return null;
     }
