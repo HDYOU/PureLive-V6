@@ -3226,7 +3226,7 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     };
     final http=failure.httpStatus;
     // The kind alone cannot separate a parse failure from a decoder refusal.
-    final why=failure.message.trim();
+    final why=failure.description.trim();
     final platform=widget.s.catalog.all.where((v)=>v.id==room.id.source).firstOrNull?.title;
     final snapshot=[
       title,
