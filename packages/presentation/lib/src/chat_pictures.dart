@@ -495,6 +495,13 @@ class _FlightText {
     _line.layout();
     size=Size(_line.width+inkPad*2,_line.height+inkPad*2);
     _boxes=_line.inlinePlaceholderBoxes;
+    // Everything except the pictures is immutable for the life of this
+    // message, so record it once. Replaying a picture costs one draw call,
+    // while TextPainter.paint re-shapes the run on every frame — the emote
+    // path used to pay that for as long as the message stayed on screen.
+    final recorded = ui.PictureRecorder();
+    _line.paint(Canvas(recorded),Offset(inkPad,inkPad));
+    _marks = recorded.endRecording();
   }
   static final _breaks=RegExp(r'[\r\n\v\f\u0085\u2028\u2029]+');
   static String single(String text)=>text.replaceAll(_breaks,' ');
@@ -505,6 +512,12 @@ class _FlightText {
   late final TextPainter _line;
   late final double inkPad;
   _FlightInk? _ink;
+  ui.Picture? _marks;
+  // Blitting a decoded picture needs the message opacity in the paint itself;
+  // paintImage used to wrap it in a save layer.
+  late final _picturePaint = Paint()..filterQuality=FilterQuality.low
+    ..isAntiAlias=false
+    ..color=Color.fromRGBO(255,255,255,opacity);
   List<ui.TextBox>? _boxes;
   late final Size size;
   double get width => size.width;
@@ -546,7 +559,15 @@ class _FlightText {
       return;
     }
     final offset=origin+Offset(inkPad,inkPad);
-    _line.paint(canvas,offset);
+    final marks=_marks;
+    if (marks==null) {
+      _line.paint(canvas,offset);
+    } else {
+      canvas.save();
+      canvas.translate(origin.dx,origin.dy);
+      canvas.drawPicture(marks);
+      canvas.restore();
+    }
     if (_held.isEmpty) return;
     final boxes = _boxes;
     if (boxes == null) return;
@@ -559,8 +580,13 @@ class _FlightText {
       } else {
         _painted[i]=image;
       }
-      if (image != null) {
-        paintImage(canvas:canvas,rect:rect,image:image,fit:BoxFit.contain,opacity:opacity);
+      if (image != null && !rect.isEmpty) {
+        // Straight blit: paintImage would re-derive the same box-fit and wrap
+        // the draw in another save/scale on every frame.
+        final source=Size(image.width.toDouble(),image.height.toDouble());
+        final box=applyBoxFit(BoxFit.contain,source,rect.size);
+        canvas.drawImageRect(image,Offset.zero & source,
+            Alignment.center.inscribe(box.destination,rect),_picturePaint);
       } else if (code.width > 0) {
         final ratio = math.min(1.0,math.min(rect.width/code.width,rect.height/code.height));
         canvas.save();
@@ -578,6 +604,8 @@ class _FlightText {
       return;
     }
     _painted.clear();
+    _marks?.dispose();
+    _marks=null;
     _line.dispose();
     for (final slot in _held) { slot.$1.release(); }
     if (_held.isNotEmpty) {
