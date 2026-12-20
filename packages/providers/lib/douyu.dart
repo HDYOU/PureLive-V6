@@ -394,6 +394,31 @@ class Douyu implements SharedRoomSource, BatchStatusSource, AreaSource, VariantS
     return response['data'] as Json;
   }
 
+  /// Douyu mostly answers a phone with an edge node
+  /// (stream-<city>-<isp>-<ip>.edgesrv.com) that only serves its own web
+  /// player and replies 503 to any plain player request, while the vendor CDN
+  /// (douyucdn/douyucdn2) serves the same quality. Ask for that address
+  /// before handing the room an edge node that can never open.
+  static Uri? _vendorAddress(Json stream) {
+    Uri? media(String text) {
+      final value=Uri.tryParse(text.trim().replaceAll('&amp;','&'));
+      if (value==null || !_safe(value) || !const {'http','https'}.contains(value.scheme) ||
+          value.path.isEmpty || value.path=='/' || value.hasFragment) return null;
+      return value;
+    }
+    final live=_str(stream['rtmp_live']??stream['flv_live']);
+    var primary=media(live);
+    if (primary==null && live.isNotEmpty && !live.contains('://')) {
+      for(final field in ['rtmp_url','flv_url']) {
+        final base=_str(stream[field]).replaceFirst(RegExp(r'/+$'),'');
+        if (base.isEmpty) continue;
+        primary=media(base+'/'+live.replaceFirst(RegExp(r'^/+'),''));
+        if (primary!=null) break;
+      }
+    }
+    return primary??media(_str(stream['stream_url']))??media(_str(stream['url']));
+  }
+
   @override
   Future<StreamInfo> resolve(Room room)=>resolveWith(room,'auto');
 
@@ -505,7 +530,17 @@ class Douyu implements SharedRoomSource, BatchStatusSource, AreaSource, VariantS
     };
     final selected = stream['rate']?.toString() ?? '';
     final current = (stream['rtmp_cdn'] ?? '').toString();
-    final addresses=<Uri>{if(primary!=null)primary,if(other!=null)other};
+    Uri? vendor;
+    if (primary!=null && primary.host.endsWith('edgesrv.com')) {
+      try {
+        final plain=await _stream(canonical,tier,'hw-h5',codec);
+        final alt=_vendorAddress(plain);
+        if (alt!=null && !alt.host.endsWith('edgesrv.com')) vendor=alt;
+      } on Object {
+        // Keep the edge address; the player can still try other routes.
+      }
+    }
+    final addresses=<Uri>{if(vendor!=null)vendor,if(primary!=null)primary,if(other!=null)other};
     final timed = refreshLines?.call() == true;
     Line line(Uri uri) {
       final path=uri.path.toLowerCase();
