@@ -10,6 +10,20 @@ import 'package:material_ui/material_ui.dart';
 import 'activity.dart';
 import 'package:flutter/services.dart';
 import 'home.dart' show AstraHomeHeader, AstraFocusScale;
+
+/// Follower counts arrive as raw integers; a six or seven digit run is wider
+/// than the card caption can carry, so it collapses to 万 / 亿 the same way the
+/// heat figures do on the room panel.
+String shortCount(num? value) {
+  if (value == null) return '';
+  final rounded = value.round();
+  final magnitude = rounded.abs();
+  if (magnitude < 10000) return rounded.toString();
+  final scaled = magnitude < 100000000 ? rounded / 10000 : rounded / 100000000;
+  final text = scaled.toStringAsFixed(scaled.abs() < 100 ? 1 : 0);
+  final trimmed = text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
+  return '$trimmed${magnitude < 100000000 ? '万' : '亿'}';
+}
 part 'room_card.dart';
 part 'room_paging.dart';
 

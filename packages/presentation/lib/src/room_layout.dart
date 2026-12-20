@@ -464,7 +464,7 @@ class _AudienceLineState extends State<_AudienceLine> {
       // still report the platform's own lifetime view count.
       final views=room.facts?.totalViewers;
       if (!widget.showFollowers || !room.roomRecording || views==null) return '';
-      return label('累计看过')+' '+views.toString();
+      return label('累计看过')+' '+readableCount(views);
     }
     if (room.listingNotice==ListingNotice.carousel) return label('轮播');
     final start=room.started;
@@ -477,16 +477,19 @@ class _AudienceLineState extends State<_AudienceLine> {
         (expired('在线观众') || expired('在线听众') || expired('在线')?null:room.online);
     final heat=current['热度']??(expired('热度')?null:room.popularity);
     final total=current['累计看过']??current['累计观看'];
-    final shown=total?.toString()??(expired('累计看过') || expired('累计观看')?'':
-        room.facts?.totalViewers?.toString()??room.facts?.displayedViews??'');
+    // displayedViews already arrives as platform text; totals are raw digits
+    // and go through the same short form as heat.
+    final shown=total!=null?readableCount(total):(expired('累计看过')?'':
+        room.facts?.totalViewers!=null?readableCount(room.facts?.totalViewers):
+        room.facts?.displayedViews??'');
     final preview=widget.chat?.bulletin(room.chatRoom,BulletinField.schedule)??'';
     return [
-      if (current['贵宾'] case final vip?) label('贵宾')+' '+vip.toString(),
-      if (live!=null) label(room.id.source=='missevan'?'在线听众':'在线')+' '+live.toString(),
+      if (current['贵宾'] case final vip?) label('贵宾')+' '+readableCount(vip),
+      if (live!=null) label(room.id.source=='missevan'?'在线听众':'在线')+' '+readableCount(live),
       if (shown.isNotEmpty) label('累计看过')+' '+shown,
-      if (heat!=null) label(room.id.source=='bilibili'?'人气':'热度')+' '+heat.toString(),
+      if (heat!=null) label(room.id.source=='bilibili'?'人气':'热度')+' '+readableCount(heat),
       for(final metric in current.entries)
-        if(!const {'贵宾','在线','在线观众','在线听众','热度','累计看过','累计观看'}.contains(metric.key)) label(metric.key)+' '+metric.value.toString(),
+        if(!const {'贵宾','在线','在线观众','在线听众','热度','累计看过','累计观看'}.contains(metric.key)) label(metric.key)+' '+readableCount(metric.value),
       if (elapsed!=null && !elapsed.isNegative) label('已播')+' '+FollowRoomCard.elapsed(elapsed),
       if (preview.isNotEmpty) label('开播预告')+' '+preview.replaceAll(RegExp(r'\s+'),' '),
     ].join('   ');

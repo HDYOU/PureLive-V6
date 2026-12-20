@@ -41,7 +41,7 @@ class FollowRoomCard extends StatelessWidget {
     final focused=AstraRoomFocus.of(context);
     final followers=fallbackFollowers;
     final audience=!style.audience?null:room.audience?.isNotEmpty==true?room.audience:
-        followers==null?null:ClientWords.of(context,'粉丝 {count}',args:{'count':followers});
+        followers==null?null:ClientWords.of(context,'粉丝 {count}',args:{'count':shortCount(followers)});
     final flag=room.statusLabel!=null?ClientWords.of(context,room.statusLabel!):
         !room.statusKnown?ClientWords.of(context,'状态未知'):switch(room.lane) {
       FollowLane.live=>audience,
