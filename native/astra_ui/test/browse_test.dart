@@ -41,7 +41,7 @@ Future<void> show(
   bool dark = false,
   VoidCallback? retry,
   ValueChanged<LiveArea>? opened,
-  ValueChanged<RoomOrder>? sort,
+  ValueChanged<BrowseOrder>? sort,
   Future<bool> Function(Set<String>, {required bool removing})? update,
 }) async {
   t.view.physicalSize = size;
@@ -179,9 +179,9 @@ void main() {
     expect(calls, 1);
   });
   testWidgets('Order changes do not enter a room', (t) async {
-    RoomOrder? sort;
+    BrowseOrder? sort;
     await show(t, BrowseView.areaRooms, sort: (v) => sort = v);
     await t.tap(find.text('热度'));
-    expect(sort, RoomOrder.audience);
+    expect(sort, BrowseOrder.audience);
   });
 }

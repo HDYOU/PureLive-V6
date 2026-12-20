@@ -6,7 +6,7 @@ import 'following.dart';
 
 enum BrowseView { savedAreas, popular, areas, areaRooms }
 
-enum RoomOrder { recommended, audience, recent }
+enum BrowseOrder { recommended, audience, recent }
 
 /// The ID includes the platform. Identical display names must not share state.
 @immutable
@@ -49,7 +49,7 @@ class BrowsePanel extends StatefulWidget {
     this.category = '',
     this.bookmarked = false,
     this.area,
-    this.order = RoomOrder.recommended,
+    this.order = BrowseOrder.recommended,
     this.onSelection,
   });
   final BrowseView view;
@@ -60,9 +60,9 @@ class BrowsePanel extends StatefulWidget {
   final LiveArea? area;
   final bool bookmarked;
   final List<FollowRoom> rooms;
-  final RoomOrder order;
+  final BrowseOrder order;
   final ValueChanged<String> choosePlatform, onCategory;
-  final ValueChanged<RoomOrder> onOrder;
+  final ValueChanged<BrowseOrder> onOrder;
   final ValueChanged<bool>? onSelection;
   final VoidCallback onBack, onFind, onRefresh, onSaved, onMenu, onBookmark;
   final ValueChanged<FollowRoom> onOpenRoom;
@@ -322,7 +322,7 @@ class _BrowsePanelState extends State<BrowsePanel> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      for (final choice in RoomOrder.values)
+                      for (final choice in BrowseOrder.values)
                         tab(
                           const ['推荐', '热度', '最新开播'][choice.index],
                           widget.order == choice,
