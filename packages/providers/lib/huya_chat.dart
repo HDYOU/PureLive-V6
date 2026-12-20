@@ -218,10 +218,8 @@ class HuyaChat implements LiveChat {
     final net = source.net;
     final web = net is AccountContext ? net.anonymous : net;
     final channel = room?.channel ?? 0;
-    final board = switch(web) {
-      final PublicBinaryPoster poster when channel>0 => _HuyaBoard(poster,channel),
-      _ => null,
-    };
+    final board = channel > 0 && web is PublicBinaryPoster
+        ? _HuyaBoard(web as PublicBinaryPoster,channel) : null;
     return _byteEvents(
       connect:(_) => sockets.dial(
         Uri.https('wsapi.huya.com','/').replace(scheme:'wss'),
