@@ -2025,11 +2025,12 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
         // The custom background belongs above Navigator, not inside the home
         // route: a room, settings page or any pushed route then shows it too,
         // and route transitions reveal it instead of the raw window color.
-        final root=Stack(fit:StackFit.expand,children:[
-          ColoredBox(color:scheme.surface.withAlpha(255)),
-          if (!tv && background!=null) _WallpaperLayer(s,background!),
-          _PreferenceScope(child:_dock.host(child!)),
-        ]);
+        // The background is drawn once per page, not once behind Navigator:
+        // home keeps its own layer and every pushed route draws one in its
+        // route builder. A layer here as well would stack two veils over the
+        // same gradient and wash it out on every screen.
+        final root=ColoredBox(color:scheme.surface.withAlpha(255),
+            child:_PreferenceScope(child:_dock.host(child!)));
         final body=const {'ios','macos'}.contains(s.operatingSystem)?
             _AppleKeys(this,root,key:_appleKeys):root;
         final reduced=media.disableAnimations || store.preference('reduceMotion')==true;
