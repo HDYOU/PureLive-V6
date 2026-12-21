@@ -114,6 +114,11 @@ class _SettingsWorkspaceState extends State<_SettingsWorkspace> {
             fontWeight:FontWeight.w700,color:colors.onSurface))):theme;
     final navWidth=wide?(box.maxWidth*.225).clamp(198.0,286.0).toDouble():box.maxWidth;
 
+    // The chosen background is drawn behind this route, so the navigation pane
+    // must not lay a solid theme sheet over it; that sheet is what made the
+    // gradient look like it had a colour layer on top. Without a background the
+    // pane keeps its own surface.
+    final painted=Theme.of(context).scaffoldBackgroundColor.a<1;
     final workspace=CallbackShortcuts(bindings:{
       const SingleActivator(LogicalKeyboardKey.escape,includeRepeats:false):back,
     },child:Scaffold(
@@ -122,8 +127,8 @@ class _SettingsWorkspaceState extends State<_SettingsWorkspace> {
       backgroundColor:Colors.transparent,
       body:SafeArea(child:Stack(fit:StackFit.expand,children:[
         Positioned(left:0,top:0,bottom:0,width:navWidth,
-          child:ExcludeFocus(excluding:!left,child:Offstage(offstage:!left,child:Material(
-            color:colors.surfaceContainerLow,child:Column(children:[
+          child:ExcludeFocus(excluding:!left,child:Offstage(offstage:!left,child:ColoredBox(
+            color:painted?Colors.transparent:colors.surfaceContainerLow,child:Column(children:[
               SizedBox(height:58,child:Row(children:[
                 BackButton(onPressed:widget.exit),
                 Expanded(child:AstraText('设置',style:Theme.of(context).textTheme.titleLarge)),
