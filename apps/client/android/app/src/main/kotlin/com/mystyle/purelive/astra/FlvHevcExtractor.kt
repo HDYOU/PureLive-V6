@@ -230,29 +230,52 @@ class FlvHevcExtractor : Extractor {
             val sampleTimeUs = timeUs + compositionTimeMs * 1000L
             if (packetType == PACKET_TYPE_SEQUENCE_HEADER) {
                 if (hasOutputFormat) return false
-                val sequence = ParsableByteArray(ByteArray(data.bytesLeft()))
-                data.readBytes(sequence.data, 0, data.bytesLeft())
+                val left = data.bytesLeft()
+                if (left <= 0) throw ParserException.createForMalformedContainer(
+                    "empty FLV video sequence header", null)
+                val sequence = ParsableByteArray(ByteArray(left))
+                data.readBytes(sequence.data, 0, left)
                 val builder = Format.Builder().setContainerMimeType(MimeTypes.VIDEO_FLV)
-                if (codec == VIDEO_CODEC_HEVC) {
-                    val config = HevcConfig.parse(sequence)
-                    nalUnitLengthFieldLength = config.nalUnitLengthFieldLength
-                    builder
-                        .setSampleMimeType(MimeTypes.VIDEO_H265)
-                        .setCodecs(config.codecs)
-                        .setWidth(config.width)
-                        .setHeight(config.height)
-                        .setPixelWidthHeightRatio(config.pixelWidthHeightRatio)
-                        .setInitializationData(config.initializationData)
-                } else {
-                    val config = AvcConfig.parse(sequence)
-                    nalUnitLengthFieldLength = config.nalUnitLengthFieldLength
-                    builder
-                        .setSampleMimeType(MimeTypes.VIDEO_H264)
-                        .setCodecs(config.codecs)
-                        .setWidth(config.width)
-                        .setHeight(config.height)
-                        .setPixelWidthHeightRatio(config.pixelWidthHeightRatio)
-                        .setInitializationData(config.initializationData)
+                // Media3's config parsers raise a bare IllegalArgumentException on a
+                // truncated or non-conforming record. On the loading thread that reaches
+                // PlaybackException as IO_UNSPECIFIED with no message, which says nothing
+                // about the real cause, so it is reported as a container problem instead.
+                try {
+                    if (codec == VIDEO_CODEC_HEVC) {
+                        val config = HevcConfig.parse(sequence)
+                        nalUnitLengthFieldLength = config.nalUnitLengthFieldLength
+                        builder
+                            .setSampleMimeType(MimeTypes.VIDEO_H265)
+                            .setCodecs(config.codecs)
+                            .setInitializationData(config.initializationData)
+                        // A zero means the SPS could not be read; handing that to the
+                        // decoder produces a format no codec accepts.
+                        if (config.width > 0 && config.height > 0) {
+                            builder.setWidth(config.width).setHeight(config.height)
+                        }
+                        if (config.pixelWidthHeightRatio > 0f) {
+                            builder.setPixelWidthHeightRatio(config.pixelWidthHeightRatio)
+                        }
+                    } else {
+                        val config = AvcConfig.parse(sequence)
+                        nalUnitLengthFieldLength = config.nalUnitLengthFieldLength
+                        builder
+                            .setSampleMimeType(MimeTypes.VIDEO_H264)
+                            .setCodecs(config.codecs)
+                            .setInitializationData(config.initializationData)
+                        if (config.width > 0 && config.height > 0) {
+                            builder.setWidth(config.width).setHeight(config.height)
+                        }
+                        if (config.pixelWidthHeightRatio > 0f) {
+                            builder.setPixelWidthHeightRatio(config.pixelWidthHeightRatio)
+                        }
+                    }
+                } catch (e: ParserException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    throw ParserException.createForMalformedContainer(
+                        "FLV video sequence header: " + e.javaClass.simpleName +
+                            (e.message?.let { ": " + it } ?: ""), e)
                 }
                 output.format(builder.build())
                 hasOutputFormat = true
@@ -269,10 +292,17 @@ class FlvHevcExtractor : Extractor {
             val diff = 4 - nalUnitLengthFieldLength
             var bytesWritten = 0
             while (data.bytesLeft() > 0) {
+                // A tag whose declared NALU sizes overrun the body is a broken
+                // container, not a sample: reading past it used to hand the sample
+                // queue a length it could not satisfy, which came back as an
+                // IllegalArgumentException on the loading thread.
+                if (data.bytesLeft() < nalUnitLengthFieldLength) break
                 data.readBytes(nalLength.data, diff, nalUnitLengthFieldLength)
                 nalLength.setPosition(0)
                 val size = nalLength.readUnsignedIntToInt()
                 if (size <= 0) break
+                if (size > data.bytesLeft()) throw ParserException.createForMalformedContainer(
+                    "FLV NALU of " + size + " bytes with " + data.bytesLeft() + " left", null)
                 nalStartCode.setPosition(0)
                 output.sampleData(nalStartCode, 4)
                 bytesWritten += 4
