@@ -1140,6 +1140,68 @@ internal class VideoSessions(
                 "code" to code, "voice" to sourceVoice, "reason" to reason))
         }
 
+        // The surface-only player has no native subtitle view. Keep selection
+        // in Media3 and observe only the text the user is already playing.
+        private var subtitleToken = 0L
+        private var captionTrack: Map<String, String>? = null
+
+        fun subtitleSnapshot(): Map<String, String>? {
+            for ((groupIndex, group) in player.currentTracks.groups.withIndex()) {
+                if (group.type != C.TRACK_TYPE_TEXT) continue
+                for (index in 0 until group.length) {
+                    if (!group.isTrackSelected(index) || !group.isTrackSupported(index)) continue
+                    val format = group.getTrackFormat(index)
+                    val mime = format.sampleMimeType ?: continue
+                    if (mime != MimeTypes.TEXT_VTT && mime != MimeTypes.TEXT_SSA &&
+                        mime != MimeTypes.APPLICATION_MP4VTT && mime != MimeTypes.APPLICATION_TX3G &&
+                        mime != MimeTypes.APPLICATION_CEA608 && mime != MimeTypes.APPLICATION_CEA708 &&
+                        mime != MimeTypes.APPLICATION_TTML && mime != MimeTypes.APPLICATION_SUBRIP) continue
+                    val language = format.language.orEmpty().take(48)
+                    return mapOf("track" to "media3.$groupIndex.$index.$language",
+                        "language" to language, "codec" to mime)
+                }
+            }
+            return null
+        }
+
+        fun watchSubtitles(token: Long, enabled: Boolean) {
+            if (ended || failed || token <= 0L) return
+            if (!enabled) {
+                if (subtitleToken == token) {
+                    subtitleToken = 0L
+                    captionTrack = null
+                }
+                return
+            }
+            subtitleToken = token
+            captionTrack = subtitleSnapshot()
+            sendCaption(player.currentCues)
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            if (subtitleToken == 0L || ended || failed) return
+            val current = subtitleSnapshot()
+            if (current == captionTrack) return
+            captionTrack = current
+            // An old CueGroup may still belong to the previous selection.
+            sendCaption(null)
+        }
+
+        override fun onCues(cueGroup: CueGroup) {
+            if (subtitleToken == 0L || ended || failed) return
+            sendCaption(cueGroup)
+        }
+
+        private fun sendCaption(group: CueGroup?) {
+            val text = if (captionTrack == null || group == null) "" else
+                group.cues.asSequence().mapNotNull { it.text?.toString()?.trim()?.take(2048) }
+                    .filter { it.isNotEmpty() }.take(4).joinToString("\n").take(4096)
+            val pts = group?.presentationTimeUs?.takeIf { it >= 0 }
+                ?: player.currentPosition.coerceAtLeast(0L) * 1000L
+            channel.invokeMethod("subtitleFrame", mapOf("id" to texture.id(),
+                "token" to subtitleToken, "selection" to captionTrack, "text" to text, "pts" to pts))
+        }
+
         override fun onVideoSizeChanged(size: VideoSize) {
             if (ended || failed || size.width <= 1 || size.height <= 1) return
             val pixelRatio = size.pixelWidthHeightRatio.takeIf { it.isFinite() && it in 0.01f..100f } ?: 1f
