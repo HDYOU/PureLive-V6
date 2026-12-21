@@ -571,7 +571,16 @@ class _SignedSite implements AccountContext,DeadlineTransport,JsonPoster,FilmCom
   @override Future<String?> deviceId() async {
     if (site.id != 'douyu') return null;
     try { await book.renew(automatic:true); } on Failure { /* Preserve the current session. */ }
-    return (await book._active(site.id))?.device;
+    final profile = await book._active(site.id);
+    if (profile == null) return null;
+    // A login that has expired still carries a device id, and the play edge
+    // treats a request signed with it as unauthorised: a stream that plays as
+    // a guest answers 403 the moment that id is used. Fall back to the guest
+    // device instead of borrowing an expired one.
+    if (profile.info.expired) return null;
+    final end = AccountBook._expires(profile.cookies);
+    if (end != null && !end.isAfter(DateTime.now())) return null;
+    return profile.device;
   }
   @override Future<bool> hasLogin() async => await book._active(site.id) != null;
 

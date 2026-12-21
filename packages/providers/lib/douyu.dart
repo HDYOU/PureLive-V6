@@ -47,10 +47,12 @@ class Douyu implements SharedRoomSource, BatchStatusSource, AreaSource, VariantS
     Capability.chat,
   };
   static const _host = 'www.douyu.com';
+  static const _agent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+      'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
   Map<String, String> _headers([String room = '']) => {
     'Referer': 'https://www.douyu.com/' + room,
     'Origin': 'https://www.douyu.com',
-    'User-Agent': 'Mozilla/5.0',
+    'User-Agent': _agent,
     'Accept': 'application/json, text/plain, */*',
   };
   final _numbers=<RoomId,({String channel,Duration at})>{};
