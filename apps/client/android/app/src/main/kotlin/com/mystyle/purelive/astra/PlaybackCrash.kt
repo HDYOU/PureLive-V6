@@ -2,7 +2,10 @@ package com.mystyle.purelive.astra
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -46,6 +49,15 @@ object PlaybackCrash {
                 .setTitle("上次播放异常退出")
                 .setMessage(report)
                 .setPositiveButton("知道了", null)
+                // One tap puts the whole trace on the clipboard: the dialog text
+                // itself cannot be selected on every device.
+                .setNeutralButton("复制日志") { _, _ ->
+                    runCatching {
+                        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("PureLive 崩溃日志", report))
+                        Toast.makeText(activity, "日志已复制", Toast.LENGTH_SHORT).show()
+                    }
+                }
                 .show()
         }
     }
