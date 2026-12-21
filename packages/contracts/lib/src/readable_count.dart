@@ -1,3 +1,5 @@
+part of '../astra_contracts.dart';
+
 /// Heat, viewer and follower counters arrive as raw integers, and a live room
 /// with 6649563 heat reads as an unbroken digit run on a phone. Anything below
 /// ten thousand is short enough to keep exact; above that the value collapses
