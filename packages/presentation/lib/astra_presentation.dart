@@ -2066,9 +2066,10 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // The background layer lives above Navigator now, so the home
-              // route only keeps its own surface when there is nothing to show.
-              if (background == null) ColoredBox(color: scheme.surface.withAlpha(255)),
+              // Keep an opaque base even during route snapshots, resize and
+              // image errors. Only the home scaffold itself is translucent.
+              ColoredBox(color: scheme.surface.withAlpha(255)),
+              if (background != null) _WallpaperLayer(s,background!),
               Theme(
                 data: theme,
                 child: _LiveNoticeHost(s,_notification,child:Builder(
