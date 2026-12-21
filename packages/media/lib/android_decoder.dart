@@ -354,6 +354,12 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
       'wall':_onInterruption!=null && _cells>0,
       'focus':_focus,
       'hls':line.isLivePlaylist,
+      // Media3's FLV extractor stops at AVC video tags. Tell Android when the
+      // provider already knows this line is HEVC so it can use the extended
+      // extractor instead of failing the whole line. Huya names the rendition
+      // in requestedCodec and leaves codec blank, so read both.
+      if (line.isHevc && line.formatId!='hls')
+        'hevcFlv': true,
       if (_watchReplayFrames && !line.audioOnly) 'watchReplayFrames':true,
       if (line.carousel case final slot?) 'broadcastStartMs':slot.start.inMilliseconds,
     });

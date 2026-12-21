@@ -992,6 +992,24 @@ class MpvDecoder implements Decoder, BufferingEvents, WindowedOutput, PreparedTr
     }
     return _faults.stream;
   }
+  /// Keep the kernel's own words. A generic decoder message cannot separate a
+  /// missing output driver from a codec rejection on this device.
+  Future<void> _decoderFault(String error) async {
+    final vo=await property('current-vo');
+    final hw=await property('hwdec-current');
+    final ao=await property('current-ao');
+    if (_closed) return;
+    var detail=error.replaceAll(RegExp(r'\s+'),' ').trim();
+    if (detail.length>180) detail=detail.substring(0,180)+'…';
+    final state=[
+      if (vo.isNotEmpty) 'vo='+vo,
+      if (hw.isNotEmpty) 'hw='+hw,
+      if (ao.isNotEmpty) 'ao='+ao,
+    ].join('｜');
+    _faults.add(Failure(Problem.decoder,
+        '解码器未能播放此线路，试试其他线路或关闭硬解（'+(detail.isEmpty?'无内核信息':detail)+(state.isEmpty?'':'｜'+state)+'）'));
+  }
+
   @override
   Future<void> pause(bool paused) async {
     if (_closed) return;

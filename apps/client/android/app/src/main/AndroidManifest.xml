@@ -22,6 +22,7 @@
     <application
         android:allowBackup="false"
         android:networkSecurityConfig="@xml/astra_network_policy"
+        android:usesCleartextTraffic="true"
         android:label="PureLive Astra"
         android:name="${applicationName}"
         android:banner="@drawable/banner"

@@ -260,9 +260,14 @@ internal class VideoSessions(
                         else if (codec.hardwareAccelerated) videoCodecs[codec.name] = "MediaCodec"
                     }
                 }
-                if (hardware) choices else choices.filter { it.softwareOnly }
+                // "Software only" is a preference, not a capability claim:
+                // when the platform has no software decoder for this codec
+                // (typical for HEVC/AV1), an empty list would fail the track
+                // outright and the caller would fall back to an H.264 line.
+                if (hardware) choices
+                else choices.filter { it.softwareOnly }.ifEmpty { choices }
             }
-            ExoPlayer.Builder(context, renderer).setLoadControl(load).build()
+            ExoPlayer.Builder(context, renderer).setLoadControl(load.control).build()
         }
         val defaults = player.trackSelectionParameters
         fun stopForReuse() {
@@ -1114,7 +1119,22 @@ internal class VideoSessions(
                 }.createMediaSource(media.build())
                 player.setMediaSource(source)
             } else {
-                val source = sourceFactory.createMediaSource(media.build())
+                // A provider that declared this line as HEVC hands it over here: the stock FLV
+                // extractor refuses HEVC video tags (codec id 12), so the extended one runs
+                // instead. Every other progressive request keeps the default source factory.
+                val source = if (call.argument<Boolean>("hevcFlv") == true)
+                    runCatching {
+                        ProgressiveMediaSource.Factory(
+                            DefaultDataSource.Factory(context, http).setTransferListener(meter),
+                            FlvHevcExtractorsFactory).createMediaSource(media.build())
+                    }.getOrElse {
+                        // Fall back to the stock chain rather than letting the throw reach
+                        // the player thread, which would surface as a process crash.
+                        emit("failure", PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                            "hevcFlv " + (it.javaClass.simpleName + ": " + it.message).take(160))
+                        return
+                    }
+                else sourceFactory.createMediaSource(media.build())
                 val position = call.argument<Number>("broadcastStartMs")?.toLong()
                 if (position != null) {
                     require(position in 0L..604800000L && uri.scheme in setOf("http", "https"))

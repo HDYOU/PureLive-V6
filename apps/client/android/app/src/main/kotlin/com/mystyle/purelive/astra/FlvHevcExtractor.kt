@@ -1,0 +1,400 @@
+/*
+ * Copyright (C) 2016 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.mystyle.purelive.astra
+
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.ParserException
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.container.NalUnitUtil
+import androidx.media3.extractor.AacUtil
+import androidx.media3.extractor.AvcConfig
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorInput
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.HevcConfig
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.TrackOutput
+import java.util.Collections
+
+/**
+ * An FLV extractor that also understands HEVC video tags.
+ *
+ * Media3's own [androidx.media3.extractor.flv.FlvExtractor] accepts AVC (codec id 7) only and
+ * throws on everything else, so a Douyu HEVC line (`..._4000h.flv`, codec id 12) cannot even be
+ * demuxed there. Douyu carries HEVC exactly like AVC: a sequence header tag holding an
+ * HEVCDecoderConfigurationRecord followed by length prefixed NAL units, so the AVC code path in
+ * this file is the upstream one and the HEVC path reuses it with [HevcConfig].
+ *
+ * The extractor is used only for lines the provider already identified as HEVC; every other FLV
+ * request keeps the stock extractor. Script (metadata) tags are skipped: a live FLV has no seek
+ * index worth publishing, and [SeekMap.Unseekable] is the correct map for it.
+ */
+class FlvHevcExtractor : Extractor {
+
+    private val scratch = ParsableByteArray(4)
+    private val headerBuffer = ParsableByteArray(FLV_HEADER_SIZE)
+    private val tagHeaderBuffer = ParsableByteArray(FLV_TAG_HEADER_SIZE)
+    private val tagData = ParsableByteArray()
+
+    private var extractorOutput: ExtractorOutput? = null
+    private var state = STATE_READING_FLV_HEADER
+    private var outputFirstSample = false
+    private var bytesToNextTagHeader = 0
+    private var tagType = 0
+    private var tagDataSize = 0
+    private var tagTimestampUs = 0L
+    private var outputSeekMap = false
+    private var audioReader: AudioReader? = null
+    private var videoReader: VideoReader? = null
+
+    init {
+        state = STATE_READING_FLV_HEADER
+    }
+
+    override fun sniff(input: ExtractorInput): Boolean {
+        input.peekFully(scratch.data, 0, 3)
+        scratch.setPosition(0)
+        if (scratch.readUnsignedInt24() != FLV_TAG) return false
+        input.peekFully(scratch.data, 0, 2)
+        scratch.setPosition(0)
+        if ((scratch.readUnsignedShort() and 0xFA) != 0) return false
+        input.peekFully(scratch.data, 0, 4)
+        scratch.setPosition(0)
+        val dataOffset = scratch.readInt()
+        input.resetPeekPosition()
+        input.advancePeekPosition(dataOffset)
+        input.peekFully(scratch.data, 0, 4)
+        scratch.setPosition(0)
+        return scratch.readInt() == 0
+    }
+
+    override fun init(output: ExtractorOutput) {
+        extractorOutput = output
+    }
+
+    override fun seek(position: Long, timeUs: Long) {
+        if (position == 0L) {
+            state = STATE_READING_FLV_HEADER
+            outputFirstSample = false
+        } else {
+            state = STATE_READING_TAG_HEADER
+        }
+        bytesToNextTagHeader = 0
+        videoReader?.seek()
+        audioReader?.seek()
+    }
+
+    override fun release() {
+        // Nothing to release.
+    }
+
+    override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int {
+        checkNotNull(extractorOutput)
+        while (true) {
+            when (state) {
+                STATE_READING_FLV_HEADER -> if (!readFlvHeader(input)) return Extractor.RESULT_END_OF_INPUT
+                STATE_SKIPPING_TO_TAG_HEADER -> skipToTagHeader(input)
+                STATE_READING_TAG_HEADER -> if (!readTagHeader(input)) return Extractor.RESULT_END_OF_INPUT
+                STATE_READING_TAG_DATA -> if (readTagData(input)) return Extractor.RESULT_CONTINUE
+                else -> throw IllegalStateException()
+            }
+        }
+    }
+
+    private fun readFlvHeader(input: ExtractorInput): Boolean {
+        if (!input.readFully(headerBuffer.data, 0, FLV_HEADER_SIZE, true)) return false
+        val output = checkNotNull(extractorOutput)
+        headerBuffer.setPosition(0)
+        headerBuffer.skipBytes(4)
+        val flags = headerBuffer.readUnsignedByte()
+        val hasAudio = (flags and 0x04) != 0
+        val hasVideo = (flags and 0x01) != 0
+        if (hasAudio && audioReader == null) {
+            audioReader = AudioReader(output.track(TAG_TYPE_AUDIO, C.TRACK_TYPE_AUDIO))
+        }
+        if (hasVideo && videoReader == null) {
+            videoReader = VideoReader(output.track(TAG_TYPE_VIDEO, C.TRACK_TYPE_VIDEO))
+        }
+        output.endTracks()
+        bytesToNextTagHeader = headerBuffer.readInt() - FLV_HEADER_SIZE + 4
+        state = STATE_SKIPPING_TO_TAG_HEADER
+        return true
+    }
+
+    private fun skipToTagHeader(input: ExtractorInput) {
+        input.skipFully(bytesToNextTagHeader)
+        bytesToNextTagHeader = 0
+        state = STATE_READING_TAG_HEADER
+    }
+
+    private fun readTagHeader(input: ExtractorInput): Boolean {
+        if (!input.readFully(tagHeaderBuffer.data, 0, FLV_TAG_HEADER_SIZE, true)) return false
+        tagHeaderBuffer.setPosition(0)
+        tagType = tagHeaderBuffer.readUnsignedByte()
+        tagDataSize = tagHeaderBuffer.readUnsignedInt24()
+        tagTimestampUs = tagHeaderBuffer.readUnsignedInt24().toLong()
+        tagTimestampUs = ((tagHeaderBuffer.readUnsignedByte().toLong() shl 24) or
+            tagTimestampUs) * 1000L
+        tagHeaderBuffer.skipBytes(3)
+        state = STATE_READING_TAG_DATA
+        return true
+    }
+
+    private fun readTagData(input: ExtractorInput): Boolean {
+        var consumed = true
+        var sampleOutput = false
+        val timeUs = tagTimestampUs
+        val video = videoReader
+        val audio = audioReader
+        if (tagType == TAG_TYPE_AUDIO && audio != null) {
+            publishSeekMap()
+            sampleOutput = audio.consume(readTagBody(input), timeUs)
+        } else if (tagType == TAG_TYPE_VIDEO && video != null) {
+            publishSeekMap()
+            sampleOutput = video.consume(readTagBody(input), timeUs)
+        } else {
+            input.skipFully(tagDataSize)
+            consumed = false
+        }
+        if (!outputFirstSample && sampleOutput) outputFirstSample = true
+        bytesToNextTagHeader = 4
+        state = STATE_SKIPPING_TO_TAG_HEADER
+        return consumed
+    }
+
+    private fun readTagBody(input: ExtractorInput): ParsableByteArray {
+        // A live FLV tag is at most a few hundred kilobytes. Anything far larger is a
+        // misread container, and allocating for it here would be an out of memory crash
+        // on the loading thread rather than a recoverable parse error.
+        if (tagDataSize > MAX_TAG_SIZE) {
+            throw ParserException.createForMalformedContainer(
+                "FLV tag of " + tagDataSize + " bytes", null)
+        }
+        if (tagDataSize > tagData.capacity()) {
+            tagData.reset(ByteArray(maxOf(tagData.capacity() * 2, tagDataSize)), 0)
+        } else {
+            tagData.setPosition(0)
+        }
+        tagData.setLimit(tagDataSize)
+        input.readFully(tagData.data, 0, tagDataSize)
+        return tagData
+    }
+
+    private fun publishSeekMap() {
+        if (outputSeekMap) return
+        checkNotNull(extractorOutput).seekMap(SeekMap.Unseekable(C.TIME_UNSET))
+        outputSeekMap = true
+    }
+
+    private class VideoReader(private val output: TrackOutput) {
+
+        private val nalStartCode = ParsableByteArray(NalUnitUtil.NAL_START_CODE)
+        private val nalLength = ParsableByteArray(4)
+        private var nalUnitLengthFieldLength = 0
+        private var hasOutputFormat = false
+        private var hasOutputKeyframe = false
+        private var frameType = 0
+
+        fun seek() {
+            hasOutputKeyframe = false
+        }
+
+        fun consume(data: ParsableByteArray, timeUs: Long): Boolean {
+            val header = data.readUnsignedByte()
+            frameType = (header shr 4) and 0x0F
+            val codec = header and 0x0F
+            if (codec != VIDEO_CODEC_AVC && codec != VIDEO_CODEC_HEVC) {
+                throw ParserException.createForMalformedContainer(
+                    "Unsupported FLV video codec " + codec, null)
+            }
+            if (frameType == VIDEO_FRAME_VIDEO_INFO) return false
+            val packetType = data.readUnsignedByte()
+            val compositionTimeMs = data.readInt24().toLong()
+            val sampleTimeUs = timeUs + compositionTimeMs * 1000L
+            if (packetType == PACKET_TYPE_SEQUENCE_HEADER) {
+                if (hasOutputFormat) return false
+                val sequence = ParsableByteArray(ByteArray(data.bytesLeft()))
+                data.readBytes(sequence.data, 0, data.bytesLeft())
+                val builder = Format.Builder().setContainerMimeType(MimeTypes.VIDEO_FLV)
+                if (codec == VIDEO_CODEC_HEVC) {
+                    val config = HevcConfig.parse(sequence)
+                    nalUnitLengthFieldLength = config.nalUnitLengthFieldLength
+                    builder
+                        .setSampleMimeType(MimeTypes.VIDEO_H265)
+                        .setCodecs(config.codecs)
+                        .setWidth(config.width)
+                        .setHeight(config.height)
+                        .setPixelWidthHeightRatio(config.pixelWidthHeightRatio)
+                        .setInitializationData(config.initializationData)
+                } else {
+                    val config = AvcConfig.parse(sequence)
+                    nalUnitLengthFieldLength = config.nalUnitLengthFieldLength
+                    builder
+                        .setSampleMimeType(MimeTypes.VIDEO_H264)
+                        .setCodecs(config.codecs)
+                        .setWidth(config.width)
+                        .setHeight(config.height)
+                        .setPixelWidthHeightRatio(config.pixelWidthHeightRatio)
+                        .setInitializationData(config.initializationData)
+                }
+                output.format(builder.build())
+                hasOutputFormat = true
+                return false
+            }
+            if (packetType != PACKET_TYPE_NALU || !hasOutputFormat) return false
+            if (nalUnitLengthFieldLength !in 1..4) return false
+            val isKeyframe = frameType == VIDEO_FRAME_KEYFRAME
+            if (!hasOutputKeyframe && !isKeyframe) return false
+            val nalLengthData = nalLength.data
+            nalLengthData[0] = 0
+            nalLengthData[1] = 0
+            nalLengthData[2] = 0
+            val diff = 4 - nalUnitLengthFieldLength
+            var bytesWritten = 0
+            while (data.bytesLeft() > 0) {
+                data.readBytes(nalLength.data, diff, nalUnitLengthFieldLength)
+                nalLength.setPosition(0)
+                val size = nalLength.readUnsignedIntToInt()
+                if (size <= 0) break
+                nalStartCode.setPosition(0)
+                output.sampleData(nalStartCode, 4)
+                bytesWritten += 4
+                output.sampleData(data, size)
+                bytesWritten += size
+            }
+            if (bytesWritten == 0) return false
+            output.sampleMetadata(
+                sampleTimeUs, if (isKeyframe) C.BUFFER_FLAG_KEY_FRAME else 0, bytesWritten, 0, null)
+            hasOutputKeyframe = true
+            return true
+        }
+    }
+
+    private class AudioReader(private val output: TrackOutput) {
+
+        private var hasOutputFormat = false
+        private var audioFormat = 0
+
+        fun seek() {
+            // Audio tags carry no state across a seek.
+        }
+
+        fun consume(data: ParsableByteArray, timeUs: Long): Boolean {
+            val header = data.readUnsignedByte()
+            audioFormat = (header shr 4) and 0x0F
+            when (audioFormat) {
+                AUDIO_FORMAT_MP3 -> {
+                    val sampleRate = AUDIO_SAMPLING_RATE_TABLE[(header shr 2) and 0x03]
+                    output.format(Format.Builder()
+                        .setContainerMimeType(MimeTypes.VIDEO_FLV)
+                        .setSampleMimeType(MimeTypes.AUDIO_MPEG)
+                        .setChannelCount(1)
+                        .setSampleRate(sampleRate)
+                        .build())
+                    val size = data.bytesLeft()
+                    output.sampleData(data, size)
+                    output.sampleMetadata(timeUs, C.BUFFER_FLAG_KEY_FRAME, size, 0, null)
+                    hasOutputFormat = true
+                    return true
+                }
+                AUDIO_FORMAT_ALAW, AUDIO_FORMAT_ULAW -> {
+                    val mime = if (audioFormat == AUDIO_FORMAT_ALAW) MimeTypes.AUDIO_ALAW
+                    else MimeTypes.AUDIO_MLAW
+                    output.format(Format.Builder()
+                        .setContainerMimeType(MimeTypes.VIDEO_FLV)
+                        .setSampleMimeType(mime)
+                        .setChannelCount(1)
+                        .setSampleRate(8000)
+                        .build())
+                    val size = data.bytesLeft()
+                    output.sampleData(data, size)
+                    output.sampleMetadata(timeUs, C.BUFFER_FLAG_KEY_FRAME, size, 0, null)
+                    hasOutputFormat = true
+                    return true
+                }
+                AUDIO_FORMAT_AAC -> {
+                    val packetType = data.readUnsignedByte()
+                    if (packetType == AAC_PACKET_TYPE_SEQUENCE_HEADER && !hasOutputFormat) {
+                        val config = ByteArray(data.bytesLeft())
+                        data.readBytes(config, 0, config.size)
+                        val aac = AacUtil.parseAudioSpecificConfig(config)
+                        output.format(Format.Builder()
+                            .setContainerMimeType(MimeTypes.VIDEO_FLV)
+                            .setSampleMimeType(MimeTypes.AUDIO_AAC)
+                            .setCodecs(aac.codecs)
+                            .setChannelCount(aac.channelCount)
+                            .setSampleRate(aac.sampleRateHz)
+                            .setInitializationData(Collections.singletonList(config))
+                            .build())
+                        hasOutputFormat = true
+                            return false
+                    }
+                    if (!hasOutputFormat) return false
+                    val size = data.bytesLeft()
+                    output.sampleData(data, size)
+                    output.sampleMetadata(timeUs, C.BUFFER_FLAG_KEY_FRAME, size, 0, null)
+                    return true
+                }
+                else -> throw ParserException.createForMalformedContainer(
+                    "Unsupported FLV audio format " + audioFormat, null)
+            }
+        }
+    }
+
+    companion object {
+
+        private const val STATE_READING_FLV_HEADER = 1
+        private const val STATE_SKIPPING_TO_TAG_HEADER = 2
+        private const val STATE_READING_TAG_HEADER = 3
+        private const val STATE_READING_TAG_DATA = 4
+
+        private const val MAX_TAG_SIZE = 8 * 1024 * 1024
+        private const val FLV_HEADER_SIZE = 9
+        private const val FLV_TAG_HEADER_SIZE = 11
+
+        private const val TAG_TYPE_AUDIO = 8
+        private const val TAG_TYPE_VIDEO = 9
+
+        private const val FLV_TAG = 0x00464c56
+
+        private const val VIDEO_CODEC_AVC = 7
+        private const val VIDEO_CODEC_HEVC = 12
+
+        private const val VIDEO_FRAME_KEYFRAME = 1
+        private const val VIDEO_FRAME_VIDEO_INFO = 5
+
+        private const val PACKET_TYPE_SEQUENCE_HEADER = 0
+        private const val PACKET_TYPE_NALU = 1
+
+        private const val AUDIO_FORMAT_MP3 = 2
+        private const val AUDIO_FORMAT_ALAW = 7
+        private const val AUDIO_FORMAT_ULAW = 8
+        private const val AUDIO_FORMAT_AAC = 10
+
+        private const val AAC_PACKET_TYPE_SEQUENCE_HEADER = 0
+
+        private val AUDIO_SAMPLING_RATE_TABLE = intArrayOf(5512, 11025, 22050, 44100)
+    }
+}
+
+/** Serves [FlvHevcExtractor] for the FLV lines a provider declared as HEVC. */
+object FlvHevcExtractorsFactory : ExtractorsFactory {
+    override fun createExtractors(): Array<Extractor> = arrayOf(FlvHevcExtractor())
+}
