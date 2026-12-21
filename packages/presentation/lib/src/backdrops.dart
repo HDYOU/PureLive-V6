@@ -138,7 +138,13 @@ class _WallpaperLayerState extends State<_WallpaperLayer> {
               colors:[Color(swatch.$2),Color(swatch.$3)]))) :
           ColoredBox(color:hex==null ? scheme.surface : Color(hex|0xff000000));
     }
-    final strength = MediaQuery.highContrastOf(context) && !preview ? math.max(.82,scene.mask) : scene.mask;
+    // A two-colour gradient under a heavy veil is indistinguishable from a plain
+    // theme colour, which is what made every page look like it had a colour
+    // layer on top. Flat scenes therefore keep a light veil so the hue reads;
+    // photos and video keep the viewer's own mask, where contrast matters more.
+    final flat = scene.image==null && scene.video==null;
+    final strength = MediaQuery.highContrastOf(context) && !preview ? math.max(.82,scene.mask)
+        : flat ? math.min(scene.mask,.45) : scene.mask;
     return RepaintBoundary(child:IgnorePointer(child:Stack(fit:StackFit.expand,children:[
       ColoredBox(color:scheme.surface.withAlpha(255)),surface,
       ColoredBox(color:scheme.surface.withValues(alpha:strength)),
