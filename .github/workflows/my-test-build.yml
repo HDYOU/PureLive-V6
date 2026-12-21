@@ -279,6 +279,13 @@ jobs:
           INPUT_TAG_NAME: ${{ github.event.inputs.tag_name }}
         run: |
           set -euo pipefail
+          # 版本号不再由任何 fix/* 分支携带，而是在这里按本次构建编号生成：
+          # 分支一旦被跳过或替换，仓库里的 version 会让 tag 跳回去，或几条分支
+          # 互相覆盖同一个 tag。dev.N 与 +build 保持历史关系（build = 6299 + N），
+          # 三个 ABI 共用同一个编号，所以同一次构建的三个包版本一致。
+          n="${{ github.run_number }}"
+          sed -i -E "s/^version: .*/version: 6.3.0-dev.${n}+$((6299+n))/" apps/client/pubspec.yaml
+          grep -m1 '^version:' apps/client/pubspec.yaml
           python3 - <<'PY'
           import base64
           import json
@@ -734,6 +741,8 @@ jobs:
         id: toolchain
         run: |
           set -euo pipefail
+          n="${{ github.run_number }}"
+          sed -i -E "s/^version: .*/version: 6.3.0-dev.${n}+$((6299+n))/" apps/client/pubspec.yaml
           grep -E '^FLUTTER_VERSION=' toolchain.env >> "$GITHUB_ENV"
           version=$(sed -n 's/^version: \([0-9][0-9A-Za-z.-]*\)+\([0-9]*\)$/\1/p' apps/client/pubspec.yaml)
           build=$(sed -n 's/^version: \([0-9][0-9A-Za-z.-]*\)+\([0-9]*\)$/\2/p' apps/client/pubspec.yaml)
