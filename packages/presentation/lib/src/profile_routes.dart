@@ -84,6 +84,7 @@ extension _ProfileRoutes on _ClientState {
     if (tv) return _TvSettings(s,work,_exitTimer,(c)=>_pickTheme(c),
         _followSettings,_refreshProfile,showChat:chat);
     return _SettingsWorkspace(sections:_settingsSections,find:_findSettings,
+        services:s,backdrop:s.wallpapers.current(),
         start:chat?_SettingsArea.chat:null,stacked:true,exit:()=>Navigator.pop(ctx));
   });
 

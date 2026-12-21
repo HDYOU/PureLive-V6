@@ -38,9 +38,13 @@ typedef _PaneSettings=Map<_SettingsArea,List<Widget>> Function(BuildContext);
 /// the space given to each column, never the identity of the content route.
 class _SettingsWorkspace extends StatefulWidget {
   const _SettingsWorkspace({super.key,required this.sections,required this.find,required this.exit,
-      this.start,this.stacked=false});
+      this.start,this.stacked=false,this.services,this.backdrop});
   final _SettingsArea? start;
   final bool stacked;
+  // The detail side paints the chosen background itself: a pushed settings
+  // route cannot count on the home scaffold still being drawn underneath.
+  final Services? services;
+  final WallpaperScene? backdrop;
   final _PaneSettings sections;
   final VoidCallback exit;
   final List<_SettingHit> Function(BuildContext,String) find;
@@ -117,11 +121,15 @@ class _SettingsWorkspaceState extends State<_SettingsWorkspace> {
     final workspace=CallbackShortcuts(bindings:{
       const SingleActivator(LogicalKeyboardKey.escape,includeRepeats:false):back,
     },child:Scaffold(
-      backgroundColor:colors.surface,
+      // The chosen background must come through this page on both sides.
+      backgroundColor:Colors.transparent,
       body:SafeArea(child:Stack(fit:StackFit.expand,children:[
+        if (widget.services!=null && widget.backdrop!=null)
+          Positioned.fill(left:wide?navWidth:0,
+            child:RepaintBoundary(child:_WallpaperLayer(widget.services!,widget.backdrop!))),
         Positioned(left:0,top:0,bottom:0,width:navWidth,
           child:ExcludeFocus(excluding:!left,child:Offstage(offstage:!left,child:ColoredBox(
-            color:colors.surfaceContainerLow,child:Column(children:[
+            color:Colors.transparent,child:Column(children:[
               SizedBox(height:58,child:Row(children:[
                 BackButton(onPressed:widget.exit),
                 Expanded(child:AstraText('设置',style:Theme.of(context).textTheme.titleLarge)),
@@ -232,10 +240,18 @@ class _SettingsDetail extends StatelessWidget {
       ];
       if(related.isNotEmpty) groups[g]=related;
     }
-    return Scaffold(appBar:AppBar(automaticallyImplyLeading:false,
-      leading:scope.wide && destination==null?null:BackButton(onPressed:scope.owner.back),
-      title:AstraText(query.isEmpty?screen.title:'搜索结果',maxLines:1,overflow:TextOverflow.ellipsis)),
-      body:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    // No Scaffold and no AppBar here: both lay a Material sheet of their own,
+    // and that sheet is what covered the background on this side only. A plain
+    // header row keeps the same height without the surface.
+    return Semantics(label:'设置面板',container:true,
+      child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        SizedBox(height:58,child:Row(children:[
+          if (scope.wide && destination==null) const SizedBox(width:8)
+          else BackButton(onPressed:scope.owner.back),
+          Expanded(child:Padding(padding:const EdgeInsets.only(left:4),
+            child:Text(query.isEmpty?screen.title:'搜索结果',maxLines:1,overflow:TextOverflow.ellipsis,
+              style:Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w700)))),
+        ])),
         if (!scope.wide && destination==null) scope.owner._searchBar(),
         Expanded(child:ListView(
           key:query.isEmpty?PageStorageKey(screen.name):ValueKey('search.'+query),
@@ -245,7 +261,7 @@ class _SettingsDetail extends StatelessWidget {
                 child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
                   Padding(padding:const EdgeInsets.fromLTRB(8,4,8,8),
                       child:Text(ClientWords.of(context,'精确匹配')+' · '+best.length.toString(),style:TextStyle(color:palette.primary))),
-                  Material(color:palette.surfaceContainerLow,borderRadius:BorderRadius.circular(16),
+                  Material(color:_paneSheet(palette),borderRadius:BorderRadius.circular(16),
                       clipBehavior:Clip.antiAlias,child:Column(children:best)),
                 ]))),
             if (groups.isEmpty && best.isEmpty) const Padding(padding:EdgeInsets.all(24),child:AstraText('没有找到相关设置')),
@@ -254,7 +270,7 @@ class _SettingsDetail extends StatelessWidget {
                 child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
                   if (query.isNotEmpty) Padding(padding:const EdgeInsets.fromLTRB(8,18,8,8),
                     child:AstraText(pair.key.title,style:TextStyle(color:palette.primary,fontWeight:FontWeight.w600))),
-                  Material(color:palette.surfaceContainerLow,
+                  Material(color:_paneSheet(palette),
                     borderRadius:BorderRadius.circular(16),clipBehavior:Clip.antiAlias,child:Column(
                       crossAxisAlignment:CrossAxisAlignment.stretch,children:[
                         for(final row in pair.value.indexed) ...[
@@ -269,6 +285,10 @@ class _SettingsDetail extends StatelessWidget {
       ]));
   }
 }
+
+// A card over a live background keeps a hint of its own surface so rows stay
+// readable, without painting a sheet that hides the gradient behind it.
+Color _paneSheet(ColorScheme palette)=>palette.surfaceContainerLow.withValues(alpha:.55);
 
 String _currentLanguage(BuildContext context,Library store) {
   final choice=ClientLanguage.selected(store.preference('language'));

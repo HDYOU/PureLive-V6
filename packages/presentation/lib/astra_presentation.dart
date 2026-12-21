@@ -1761,7 +1761,8 @@ class _ClientState extends State<PureClient> {
       case 9:
         return _TvChannels(s,open,_toMenu,_shelfFocus);
       case 6:
-        return _SettingsWorkspace(key:_settingsPage,sections:_settingsSections,find:_findSettings,exit:()=>select(_landing));
+        return _SettingsWorkspace(key:_settingsPage,sections:_settingsSections,find:_findSettings,
+          services:s,backdrop:background,exit:()=>select(_landing));
       default:
         final order = RoomOrdering.read(store);
         final audience = AudienceDisplay(store);
