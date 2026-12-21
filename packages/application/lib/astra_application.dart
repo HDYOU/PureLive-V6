@@ -1041,6 +1041,19 @@ final class WatchSession {
     }
     store.recordEvent(kind==Problem.decoder?SystemEvent.decoder:SystemEvent.connection);
     if (_restoreTrial(error is Failure?error:null)) return;
+    // A refusal can arrive before the first frame, while the stage is still
+    // resolving: one CDN edge answers 403 for a host the next edge serves.
+    // Try one alternative line before reporting, within the same cap that
+    // bounds a later failure.
+    if (lines != null && kind == Problem.transport && _stage != Stage.playing &&
+        store.preference('autoRecover') != false) {
+      final retry = _alternative(lines);
+      if (retry != null) {
+        recovery = '正在尝试线路 ' + QualityOrder.lineNumber(info!, retry).toString();
+        unawaited(_play(retry));
+        return;
+      }
+    }
     final relay=_playlist;
     final localWindow=relay is RollingPlaylist && relay.producerLost!=null;
     final backupLevel=_replayBackup(info);
