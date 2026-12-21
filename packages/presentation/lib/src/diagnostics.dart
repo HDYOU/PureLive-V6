@@ -215,7 +215,9 @@ class _ReportsState extends State<_Reports> {
       if (!full && filter!=null && row.event.level!=filter) continue;
       final title=row.at.toIso8601String().split('.').first.replaceFirst('T',' ')+
           '  '+row.event.level.label+'  '+row.event.title+
-          (row.status==null?'':'  HTTP '+row.status.toString());
+          // Playback codes (1000+) are not HTTP statuses; label them so a copied
+          // log line still reads correctly.
+          (row.status==null?'':'  '+(row.status!>599?'code ':'HTTP ')+row.status.toString());
       final report=row.playback;
       final line=report==null?title:title+'  '+report.summary;
       if (!full && report!=null) {

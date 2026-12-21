@@ -315,6 +315,9 @@ internal class VideoSessions(
         private var lastStats=0L
         private var statsBytes=0L
         private var codecName: String?=null
+        /// Set when this session asked the extended FLV extractor for an HEVC line,
+        /// so a later failure says which path produced it.
+        private var hevcFlvMode = false
         private val videoCodecs = core.videoCodecs
         private val decoderListener=object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             // Player.Listener's parameterless first-frame callback cannot
@@ -1122,7 +1125,8 @@ internal class VideoSessions(
                 // A provider that declared this line as HEVC hands it over here: the stock FLV
                 // extractor refuses HEVC video tags (codec id 12), so the extended one runs
                 // instead. Every other progressive request keeps the default source factory.
-                val source = if (call.argument<Boolean>("hevcFlv") == true)
+                hevcFlvMode = call.argument<Boolean>("hevcFlv") == true
+                val source = if (hevcFlvMode)
                     runCatching {
                         ProgressiveMediaSource.Factory(
                             DefaultDataSource.Factory(context, http).setTransferListener(meter),
@@ -1307,6 +1311,7 @@ internal class VideoSessions(
                     else -> "播放"
                 }
                 val detail = buildString {
+                    if (hevcFlvMode) append("hevcFlv/")
                     append(stage).append('/').append(error.errorCodeName)
                     append("/").append(player.videoFormat?.sampleMimeType ?: "-")
                     append("/").append(codecName ?: "-")
