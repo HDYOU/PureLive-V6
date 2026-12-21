@@ -1103,6 +1103,14 @@ final class WatchSession {
     _fail(_epoch,error);
   }
 
+  /// Pulls the numeric code out of the decoder's failure text. The native side
+  /// already formats it as 「播放失败（<code> · <detail>）」.
+  int? _playbackCodeOf(Object error) {
+    if (error is! Failure) return null;
+    final match=RegExp(r'播放失败（(\d+)').firstMatch(error.description);
+    return match==null?null:int.tryParse(match.group(1)!);
+  }
+
   void _fail(int token, Object error) {
     if (!_owns(token)) return;
     final lines = info?.lines;
@@ -1118,7 +1126,14 @@ final class WatchSession {
       _slotEnded(owner);
       return;
     }
-    store.recordEvent(kind==Problem.decoder?SystemEvent.decoder:SystemEvent.connection);
+    // The caption alone (「播放源不可用」) cannot tell a 2000 from a 3001, and that
+    // is the difference between a container the extractor could not read and a
+    // codec that refused the frames. Keep the numeric code and the decoder's last
+    // output size with the event, so one log line says which stage failed.
+    store.recordEvent(kind==Problem.decoder?SystemEvent.decoder:SystemEvent.connection,
+        status:_playbackCodeOf(error),
+        playback:PlaybackReport.capture(kind,
+            error is Failure?error.playbackCode:PlaybackCode.unknown,owner,audioOnly:false));
     if (_restoreTrial(error is Failure?error:null)) return;
     final relay=_playlist;
     final localWindow=relay is RollingPlaylist && relay.producerLost!=null;
