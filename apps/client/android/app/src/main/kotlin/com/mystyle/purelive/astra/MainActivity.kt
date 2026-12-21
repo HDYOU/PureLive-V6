@@ -687,6 +687,10 @@ class MainActivity : FlutterActivity() {
         // A restored Activity retains the original launch Intent. The
         // application queue survives a configuration change independently.
         if (savedInstanceState == null) SharedDocuments.receive(applicationContext, intent)
+        // A player crash kills the process before any log row is written; keep
+        // the last uncaught exception and show it once on the next launch.
+        PlaybackCrash.install(applicationContext)
+        PlaybackCrash.offer(this)
     }
 
     private fun takeSharedText(source: Intent?): String? {
