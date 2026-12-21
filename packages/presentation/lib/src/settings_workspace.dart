@@ -239,7 +239,13 @@ class _SettingsDetail extends StatelessWidget {
       ];
       if(related.isNotEmpty) groups[g]=related;
     }
-    return Scaffold(appBar:AppBar(automaticallyImplyLeading:false,
+    // The detail pane sits inside the settings page, whose own sheet is already
+    // see-through. Without the same treatment here the pane paints the theme
+    // colour over the background on this side only.
+    final painted=Theme.of(context).scaffoldBackgroundColor.a<1;
+    return Scaffold(backgroundColor:Colors.transparent,
+      appBar:AppBar(automaticallyImplyLeading:false,
+      backgroundColor:painted?Colors.transparent:null,
       leading:scope.wide && destination==null?null:BackButton(onPressed:scope.owner.back),
       title:AstraText(query.isEmpty?screen.title:'搜索结果',maxLines:1,overflow:TextOverflow.ellipsis)),
       body:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
