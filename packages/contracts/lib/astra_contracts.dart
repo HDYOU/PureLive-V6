@@ -949,6 +949,16 @@ final class Line {
   final VodSequence? vodSequence;
   bool get fragmentsOnly=>vodSequence!=null && uri==vodSequence!.first;
   final List<String> qualityAliases;
+  /// Providers name HEVC inconsistently — `hevc`, `h265`, `265`, `hvc1`,
+  /// `bytevc1` — and some leave [codec] blank while still naming the rendition
+  /// in [requestedCodec]. A transport decision must not hinge on the spelling.
+  bool get isHevc => _hevcName(codec) || _hevcName(requestedCodec);
+  static bool _hevcName(String raw) {
+    final v = raw.trim().toLowerCase().replaceAll(RegExp(r'[.\-_]'), '');
+    return v == 'bytevc1' || v == '265' || v.startsWith('hev') || v.startsWith('hvc') ||
+        v.startsWith('h265');
+  }
+
   /// Provider metadata only. Decoder output is measured separately.
   final ({int width,int height})? declaredSize;
   final int? declaredBitrate;
