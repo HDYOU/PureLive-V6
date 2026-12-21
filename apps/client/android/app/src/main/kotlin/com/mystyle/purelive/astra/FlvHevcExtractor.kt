@@ -46,6 +46,89 @@ import java.util.Collections
  * request keeps the stock extractor. Script (metadata) tags are skipped: a live FLV has no seek
  * index worth publishing, and [SeekMap.Unseekable] is the correct map for it.
  */
+private const val HEVC_NAL_VPS = 32
+private const val HEVC_NAL_SPS = 33
+private const val HEVC_NAL_PPS = 34
+
+private fun hevcNalType(nal: ByteArray): Int =
+    if (nal.isEmpty()) -1 else (nal[0].toInt() ushr 1) and 0x3F
+
+/** Splits an Annex-B buffer on 3- and 4-byte start codes, trimming the zero
+ *  padding a 4-byte code leaves on the tail of the previous unit. */
+private fun splitAnnexB(raw: ByteArray): List<ByteArray> {
+    val starts = ArrayList<Int>()
+    var i = 0
+    while (i + 2 < raw.size) {
+        if (raw[i] == 0.toByte() && raw[i + 1] == 0.toByte() && raw[i + 2] == 1.toByte()) {
+            starts.add(i)
+            i += 3
+        } else {
+            i++
+        }
+    }
+    val out = ArrayList<ByteArray>(starts.size)
+    for ((index, start) in starts.withIndex()) {
+        val bodyStart = start + 3
+        val next = if (index + 1 < starts.size) starts[index + 1] else raw.size
+        var end = next
+        while (end > bodyStart && raw[end - 1] == 0.toByte()) end--
+        if (end > bodyStart) out.add(raw.copyOfRange(bodyStart, end))
+    }
+    return out
+}
+
+/** Strips the 0x000003 emulation-prevention bytes an RBSP carries. */
+private fun rbspOf(nal: ByteArray, from: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream(nal.size)
+    var zeros = 0
+    var i = from
+    while (i < nal.size) {
+        val b = nal[i].toInt() and 0xFF
+        if (zeros >= 2 && b == 0x03) {
+            zeros = 0
+            i++
+            continue
+        }
+        out.write(b)
+        zeros = if (b == 0) zeros + 1 else 0
+        i++
+    }
+    return out.toByteArray()
+}
+
+/** Builds the hvcC record Media3 expects from Annex-B parameter sets. */
+private fun hevcConfigRecord(vps: ByteArray, sps: ByteArray, pps: ByteArray): ByteArray {
+    // Skip the two-byte NAL header, then drop emulation-prevention bytes: an hvcC
+    // record stores the plain bit fields, so copying the escaped bytes verbatim
+    // decodes as an unknown profile.
+    val spsRbsp = rbspOf(sps, minOf(2, sps.size))
+    if (spsRbsp.size < 13) {
+        throw ParserException.createForMalformedContainer(
+            "short HEVC SPS (" + sps.size + " bytes)", null)
+    }
+    val out = java.io.ByteArrayOutputStream()
+    out.write(1)
+    // The first RBSP byte holds sps_video_parameter_set_id, max_sub_layers_minus1
+    // and the nesting flag; the twelve that follow are general profile_tier_level,
+    // exactly what an hvcC record starts with.
+    out.write(spsRbsp, 1, 12)
+    out.write(0xF0); out.write(0x00)
+    out.write(0xFC)
+    out.write(0xFD)
+    out.write(0xF8)
+    out.write(0xF8)
+    out.write(0x00); out.write(0x00)
+    out.write(0x0F)
+    out.write(3)
+    for ((type, nal) in listOf(HEVC_NAL_VPS to vps, HEVC_NAL_SPS to sps, HEVC_NAL_PPS to pps)) {
+        out.write(0x80 or type)
+        out.write(0x00); out.write(0x01)
+        out.write((nal.size shr 8) and 0xFF); out.write(nal.size and 0xFF)
+        out.write(nal, 0, nal.size)
+    }
+    return out.toByteArray()
+}
+
 class FlvHevcExtractor : Extractor {
 
     private val scratch = ParsableByteArray(4)
@@ -211,6 +294,9 @@ class FlvHevcExtractor : Extractor {
         private var hasOutputFormat = false
         private var hasOutputKeyframe = false
         private var frameType = 0
+        /// Set when the sequence header arrived as Annex-B, which is how Huya's
+        /// HEVC lines send it. Samples then need the same conversion.
+        private var annexB = false
 
         fun seek() {
             hasOutputKeyframe = false
@@ -233,8 +319,33 @@ class FlvHevcExtractor : Extractor {
                 val left = data.bytesLeft()
                 if (left <= 0) throw ParserException.createForMalformedContainer(
                     "empty FLV video sequence header", null)
-                val sequence = ParsableByteArray(ByteArray(left))
-                data.readBytes(sequence.data, 0, left)
+                val raw = ByteArray(left)
+                data.readBytes(raw, 0, left)
+                // Huya's HEVC lines carry the configuration as Annex-B (start codes
+                // around VPS/SPS/PPS) rather than the hvcC record HevcConfig reads,
+                // and their samples are Annex-B too. HevcConfig answers that with a
+                // bare IllegalArgumentException, so it is translated here instead.
+                if (codec == VIDEO_CODEC_HEVC && raw.isNotEmpty() && raw[0] == 0.toByte()) {
+                    val nalus = splitAnnexB(raw)
+                    val vps = nalus.firstOrNull { hevcNalType(it) == HEVC_NAL_VPS }
+                    val sps = nalus.firstOrNull { hevcNalType(it) == HEVC_NAL_SPS }
+                    val pps = nalus.firstOrNull { hevcNalType(it) == HEVC_NAL_PPS }
+                    if (vps == null || sps == null || pps == null) {
+                        throw ParserException.createForMalformedContainer(
+                            "Annex-B HEVC config without VPS/SPS/PPS (" + nalus.size + " NAL)",
+                            null)
+                    }
+                    annexB = true
+                    nalUnitLengthFieldLength = 4
+                    output.format(Format.Builder()
+                        .setContainerMimeType(MimeTypes.VIDEO_FLV)
+                        .setSampleMimeType(MimeTypes.VIDEO_H265)
+                        .setInitializationData(listOf(hevcConfigRecord(vps, sps, pps)))
+                        .build())
+                    hasOutputFormat = true
+                    return false
+                }
+                val sequence = ParsableByteArray(raw)
                 val builder = Format.Builder().setContainerMimeType(MimeTypes.VIDEO_FLV)
                 // Media3's config parsers raise a bare IllegalArgumentException on a
                 // truncated or non-conforming record. On the loading thread that reaches
@@ -282,6 +393,7 @@ class FlvHevcExtractor : Extractor {
                 return false
             }
             if (packetType != PACKET_TYPE_NALU || !hasOutputFormat) return false
+            if (annexB) return emitAnnexB(data, sampleTimeUs, frameType == VIDEO_FRAME_KEYFRAME)
             if (nalUnitLengthFieldLength !in 1..4) return false
             val isKeyframe = frameType == VIDEO_FRAME_KEYFRAME
             if (!hasOutputKeyframe && !isKeyframe) return false
@@ -312,6 +424,37 @@ class FlvHevcExtractor : Extractor {
             if (bytesWritten == 0) return false
             output.sampleMetadata(
                 sampleTimeUs, if (isKeyframe) C.BUFFER_FLAG_KEY_FRAME else 0, bytesWritten, 0, null)
+            hasOutputKeyframe = true
+            return true
+        }
+
+        /// One FLV video tag of an Annex-B line is one access unit: the start codes
+        /// become four-byte lengths, so the sample matches the hvcC record the
+        /// decoder was configured with.
+        private fun emitAnnexB(data: ParsableByteArray, sampleTimeUs: Long, isKeyframe: Boolean): Boolean {
+            if (!hasOutputKeyframe && !isKeyframe) return false
+            val left = data.bytesLeft()
+            if (left <= 0) return false
+            val raw = ByteArray(left)
+            data.readBytes(raw, 0, left)
+            val nalus = splitAnnexB(raw)
+            if (nalus.isEmpty()) return false
+            var total = 0
+            for (nal in nalus) total += 4 + nal.size
+            val out = ByteArray(total)
+            var at = 0
+            for (nal in nalus) {
+                val size = nal.size
+                out[at] = (size ushr 24).toByte()
+                out[at + 1] = (size ushr 16).toByte()
+                out[at + 2] = (size ushr 8).toByte()
+                out[at + 3] = size.toByte()
+                System.arraycopy(nal, 0, out, at + 4, size)
+                at += 4 + size
+            }
+            output.sampleData(ParsableByteArray(out), total)
+            output.sampleMetadata(sampleTimeUs,
+                if (isKeyframe) C.BUFFER_FLAG_KEY_FRAME else 0, total, 0, null)
             hasOutputKeyframe = true
             return true
         }
