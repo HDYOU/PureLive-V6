@@ -117,11 +117,16 @@ class _SettingsWorkspaceState extends State<_SettingsWorkspace> {
     final workspace=CallbackShortcuts(bindings:{
       const SingleActivator(LogicalKeyboardKey.escape,includeRepeats:false):back,
     },child:Scaffold(
-      backgroundColor:colors.surface,
+      // The custom background is painted above Navigator; an opaque sheet here
+      // would hide it on the settings route only.
+      backgroundColor:Colors.transparent,
       body:SafeArea(child:Stack(fit:StackFit.expand,children:[
+        // Nothing of our own is painted behind this page: an opaque box here
+        // was what turned the right pane into a flat theme colour, because the
+        // box sat above the background instead of beside it.
         Positioned(left:0,top:0,bottom:0,width:navWidth,
           child:ExcludeFocus(excluding:!left,child:Offstage(offstage:!left,child:Material(
-            color:colors.surfaceContainerLow,child:Column(children:[
+            color:Colors.transparent,child:Column(children:[
               SizedBox(height:58,child:Row(children:[
                 BackButton(onPressed:widget.exit),
                 Expanded(child:AstraText('设置',style:Theme.of(context).textTheme.titleLarge)),
@@ -232,10 +237,23 @@ class _SettingsDetail extends StatelessWidget {
       ];
       if(related.isNotEmpty) groups[g]=related;
     }
-    return Scaffold(appBar:AppBar(automaticallyImplyLeading:false,
-      leading:scope.wide && destination==null?null:BackButton(onPressed:scope.owner.back),
-      title:AstraText(query.isEmpty?screen.title:'搜索结果',maxLines:1,overflow:TextOverflow.ellipsis)),
-      body:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    // The detail pane sits inside the settings page, whose own sheet is already
+    // see-through. Without the same treatment here the pane paints the theme
+    // colour over the background on this side only. The flag comes from the
+    // workspace rather than from the theme, so a pane built under a copied
+    // theme cannot fall back to an opaque surface.
+    // A plain header row instead of a Scaffold and AppBar: both of those lay a
+    // Material sheet of their own, and that sheet is what covered the custom
+    // background on this side while the navigation column showed it through.
+    return Material(type:MaterialType.transparency,child:Column(
+      crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        SizedBox(height:58,child:Row(children:[
+          if (scope.wide && destination==null) const SizedBox(width:8)
+          else BackButton(onPressed:scope.owner.back),
+          Expanded(child:Padding(padding:const EdgeInsets.only(left:4),
+            child:Text(query.isEmpty?screen.title:'搜索结果',maxLines:1,overflow:TextOverflow.ellipsis,
+              style:Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w700)))),
+        ])),
         if (!scope.wide && destination==null) scope.owner._searchBar(),
         Expanded(child:ListView(
           key:query.isEmpty?PageStorageKey(screen.name):ValueKey('search.'+query),
@@ -245,7 +263,7 @@ class _SettingsDetail extends StatelessWidget {
                 child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
                   Padding(padding:const EdgeInsets.fromLTRB(8,4,8,8),
                       child:Text(ClientWords.of(context,'精确匹配')+' · '+best.length.toString(),style:TextStyle(color:palette.primary))),
-                  Material(color:palette.surfaceContainerLow,borderRadius:BorderRadius.circular(16),
+                  Material(color:_sheet(palette),borderRadius:BorderRadius.circular(16),
                       clipBehavior:Clip.antiAlias,child:Column(children:best)),
                 ]))),
             if (groups.isEmpty && best.isEmpty) const Padding(padding:EdgeInsets.all(24),child:AstraText('没有找到相关设置')),
@@ -254,7 +272,7 @@ class _SettingsDetail extends StatelessWidget {
                 child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
                   if (query.isNotEmpty) Padding(padding:const EdgeInsets.fromLTRB(8,18,8,8),
                     child:AstraText(pair.key.title,style:TextStyle(color:palette.primary,fontWeight:FontWeight.w600))),
-                  Material(color:palette.surfaceContainerLow,
+                  Material(color:_sheet(palette),
                     borderRadius:BorderRadius.circular(16),clipBehavior:Clip.antiAlias,child:Column(
                       crossAxisAlignment:CrossAxisAlignment.stretch,children:[
                         for(final row in pair.value.indexed) ...[
@@ -269,6 +287,12 @@ class _SettingsDetail extends StatelessWidget {
       ]));
   }
 }
+
+// The settings pane stays see-through on every device: the background under the
+// window is what the navigation column already shows, and a solid sheet here is
+// what made the right pane read as a flat theme colour. A hint of surface keeps
+// the rows readable without hiding that background.
+Color _sheet(ColorScheme palette)=>palette.surfaceContainerLow.withValues(alpha:.55);
 
 String _currentLanguage(BuildContext context,Library store) {
   final choice=ClientLanguage.selected(store.preference('language'));

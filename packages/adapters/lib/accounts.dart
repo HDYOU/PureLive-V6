@@ -191,7 +191,18 @@ class AccountBook {
   Future<void> _mutate(String site,_Accounts Function(_Accounts) apply) {
     final previous = _pending[site] ?? Future<void>.value();
     final work = previous.then<void>((_) async {
-      final before = await _snapshot(site);
+      // A replaced device key leaves every row written by the old key
+      // undecryptable. Those rows cannot be recovered, and refusing to write
+      // would leave accounts unsavable forever, so rebuild from empty state.
+      _Accounts before;
+      try {
+        before = await _snapshot(site);
+      } on Failure catch (e) {
+        if (e.kind != Problem.unavailable) rethrow;
+        _cache.remove(site);
+        _errors.remove(site);
+        before = const _Accounts(null,[]);
+      }
       final after = apply(before);
       if (identical(before,after)) return;
       if (after.profiles.isEmpty) {
@@ -268,28 +279,72 @@ class AccountBook {
     return result;
   }
 
-  static Future<({String body,List<Cookie> cookies})> _request(Uri endpoint,{String? cookie,String? origin}) async {
+  /// A same-site hop keeps its credentials out of a third party: the next
+  /// destination must stay on https and under the same registrable name.
+  static bool _sameSite(Uri from,Uri to) {
+    if (to.scheme != 'https' || to.userInfo.isNotEmpty || to.port != 443) return false;
+    List<String> tail(String host) { final parts = host.toLowerCase().split('.'); return parts.length <= 2 ? parts : parts.sublist(parts.length - 2); }
+    return tail(from.host).join('.') == tail(to.host).join('.');
+  }
+
+  // [follow] exists because the passport answers a renewal with a redirect
+  // before it sets the new session cookies; the hop's Set-Cookie counts too.
+  // [tolerateRedirect] hands back whatever a redirect did set instead of
+  // throwing, so a renewal can still use a session the hop already issued.
+  static Future<({String body,List<Cookie> cookies,int status,String? hop})> _request(Uri endpoint,
+      {String? cookie,String? origin,bool follow = false,bool tolerateRedirect = false}) async {
     final http = HttpClient()..connectionTimeout=const Duration(seconds:9);
+    final jar = <String,Cookie>{};
+    var target = endpoint, status = 0;
+    String? hop;
     try {
-      final req = await http.getUrl(endpoint);
-      req.followRedirects = false;
-      req.headers.set(HttpHeaders.userAgentHeader,'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/146.0.0.0 Safari/537.36');
-      if (cookie != null) req.headers.set(HttpHeaders.cookieHeader,cookie);
-      if (origin != null) {
-        req.headers.set('Origin',origin);
-        req.headers.set(HttpHeaders.refererHeader,origin + '/');
+      for (var hopCount = 0; hopCount <= 4; hopCount++) {
+        final req = await http.getUrl(target);
+        req.followRedirects = false;
+        req.headers.set(HttpHeaders.userAgentHeader,'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/146.0.0.0 Safari/537.36');
+        // Same-site hops stay on one origin, so they keep the same cookie.
+        if (cookie != null) req.headers.set(HttpHeaders.cookieHeader,cookie);
+        if (origin != null) {
+          req.headers.set('Origin',origin);
+          req.headers.set(HttpHeaders.refererHeader,origin + '/');
+        }
+        final reply = await req.close().timeout(const Duration(seconds:12));
+        status = reply.statusCode;
+        for (final part in reply.cookies) { if (part.value.isNotEmpty) jar[part.name] = part; }
+        if (reply.statusCode == 401 || reply.statusCode == 403) {
+          await reply.drain<void>();
+          throw const Failure(Problem.login,'平台未确认登录状态，请重新登录');
+        }
+        if (reply.statusCode >= 300 && reply.statusCode < 400) {
+          final raw = reply.headers.value(HttpHeaders.locationHeader);
+          await reply.drain<void>();
+          // A Location is usually relative, so it can only be resolved against
+          // the hop that sent it; a plain http address is upgraded, not dropped.
+          final parsed = raw == null ? null : Uri.tryParse(raw);
+          var next = parsed == null ? null : target.resolveUri(parsed);
+          if (next != null && next.scheme == 'http') {
+            final secure = next.replace(scheme:'https',port:443);
+            if (_sameSite(target, secure)) next = secure;
+          }
+          hop = next?.toString();
+          if (hop != null && hop.length > 200) hop = hop.substring(0, 200);
+          if (follow && next != null && _sameSite(target, next) && hopCount < 4) { target = next; continue; }
+          if (tolerateRedirect) return (body:'',cookies:jar.values.toList(),status:status,hop:hop);
+          break;
+        }
+        if (reply.statusCode != 200) {
+          await reply.drain<void>();
+          throw Failure(Problem.unavailable,'平台暂时未返回账号状态（HTTP ' + reply.statusCode.toString() + '）');
+        }
+        final output = _LimitedBytes(4194304);
+        await for (final data in reply.timeout(const Duration(seconds:8))) { output.add(data); }
+        return (body:utf8.decode(output.buffer.takeBytes(),allowMalformed:true),cookies:jar.values.toList(),status:status,hop:hop);
       }
-      final reply = await req.close().timeout(const Duration(seconds:12));
-      if (reply.statusCode == 401 || reply.statusCode == 403) {
-        throw const Failure(Problem.login,'平台未确认登录状态，请重新登录');
-      }
-      if (reply.statusCode != 200) throw const Failure(Problem.unavailable,'平台暂时未返回账号状态');
-      final output = _LimitedBytes(4194304);
-      await for (final data in reply.timeout(const Duration(seconds:8))) { output.add(data); }
-      return (body:utf8.decode(output.buffer.takeBytes(),allowMalformed:true),cookies:reply.cookies);
     } on Failure { rethrow; }
     catch (_) { throw const Failure(Problem.transport,'连接登录服务失败，已保留本机记录'); }
     finally { http.close(force:true); }
+    // A redirect that never landed on an answer: report the hop, not a guess.
+    throw Failure(Problem.unavailable,'平台要求跳转，未能完成核对（HTTP ' + status.toString() + '）');
   }
 
   static Json _object(String raw) {
@@ -301,6 +356,9 @@ class AccountBook {
   }
 
   static const _douyuTokens = ['acf_jwt_token','acf_auth','dy_auth'];
+  /// The platform answered and the answer says this session is not usable.
+  static Failure _refused(SignInSite site) =>
+      Failure(Problem.login,'登录资料未被' + site.title + '接受，请重新登录后再试');
   static DateTime? _expires(Map<String,String> cookies) {
     final token = _douyuTokens.map((key) => cookies[key]).whereType<String>().firstOrNull;
     if (token == null) return null;
@@ -324,18 +382,30 @@ class AccountBook {
     final now = DateTime.now();
     var name = site.title + '账号',key = 'main',verified = false;
     bool oneOf(Iterable<String> keys) => keys.any((k) => fields[k]?.isNotEmpty == true);
-    const missing = Failure(Problem.login,'未检测到有效的登录字段，请在平台登录后再试');
+    // Name what actually arrived: "no valid field" alone cannot tell a wrong
+    // paste apart from a paste of the right session under other names.
+    Failure missing() => Failure(Problem.login,'未检测到有效的登录字段' +
+        (fields.isEmpty ? '' : '（收到：' + fields.keys.take(12).join('、') + '）') +
+        '，请在平台登录后再试');
     if (id == 'douyu') {
-      renewal = renewal.trim().isEmpty ? fields.remove('LTP0') ?? '' : renewal.trim();
+      // The renewal credentials are read out of the pasted cookie itself, the
+      // way upstream does it: LTP0 plus the login's dy_did. The advanced fields
+      // only override what is found here.
+      renewal = renewal.trim().isEmpty
+          ? fields.remove('LTP0') ?? fields.remove('ltp0') ?? '' : renewal.trim();
       fields.remove('LTP0');
+      fields.remove('ltp0');
       device = device.trim().isEmpty ? fields['dy_did'] ?? fields['acf_did'] ?? '' : device.trim();
       if (device.isNotEmpty && !RegExp(r'^[a-zA-Z0-9_-]{6,128}$').hasMatch(device)) {
         throw const Failure(Problem.malformed,'设备标识格式有误');
       }
-      if (renewal.isNotEmpty && (device.isEmpty || !RegExp(r'^[^\s;\x00-\x1f\x7f]{1,8192}$').hasMatch(renewal))) {
-        throw const Failure(Problem.malformed,'续期信息和设备标识需要来自同一次登录');
+      // Half a credential cannot renew. Keep the login and drop the unusable
+      // half instead of refusing the whole save.
+      if (renewal.isEmpty || device.isEmpty ||
+          !RegExp(r'^[^\s;\x00-\x1f\x7f]{1,8192}$').hasMatch(renewal)) {
+        renewal = '';
       }
-      if (!oneOf(_douyuTokens)) throw missing;
+      if (!oneOf(_douyuTokens)) throw missing();
       final end = _expires(fields);
       if (end != null && !end.isAfter(now)) throw const Failure(Problem.login,'此登录资料已过期');
       if (device.isNotEmpty) fields.addAll({'dy_did':device,'acf_did':device});
@@ -351,29 +421,43 @@ class AccountBook {
     };
     if (endpoint != null) {
       if (id == 'bilibili' && !oneOf(['SESSDATA']) ||
-          id == 'soop' && !oneOf(['AuthTicket','UserTicket','PdboxTicket'])) throw missing;
-      final answer = await _request(endpoint,cookie:cookieHeader(fields),origin:site.page.origin);
-      final result = _object(answer.body);
-      final data = result['data'];
-      if (id == 'soop') {
-        if (data is! List || !const {0,1,null,'0','1'}.contains(result['code'])) throw missing;
-      } else {
-        if (data is! Json) throw missing;
-        final title = data[id == 'bilibili' ? 'uname' : 'nickname'];
-        if (title is! String || title.trim().isEmpty || title.length > 256) throw missing;
-        name = title.trim();
-        if (id == 'bilibili') {
-          key = data['mid'].toString();
-          if (result['code'] != 0 || !RegExp(r'^[1-9]\d{0,18}$').hasMatch(key)) throw missing;
-        } else if (result['status_code'] != 0) { throw missing; }
+          id == 'soop' && !oneOf(['AuthTicket','UserTicket','PdboxTicket'])) throw missing();
+      // Verification only refines the label. A request that never arrives, a
+      // risk-control page instead of JSON, or a reply that omits the account
+      // block must not discard login data the user just entered.
+      Json? result;
+      try {
+        result = _object((await _request(endpoint,cookie:cookieHeader(fields),origin:site.page.origin)).body);
+      } catch (_) {
+        result = null;
       }
-      verified = true;
+      if (result != null && id == 'soop') {
+        final data = result['data'];
+        if (data is List) {
+          if (const {0,1,null,'0','1'}.contains(result['code'])) verified = true;
+          else throw _refused(site);
+        }
+      } else if (result != null) {
+        final data = result['data'];
+        final account = data is Json ? data : null;
+        final title = account?[id == 'bilibili' ? 'uname' : 'nickname'];
+        if (account != null && title is String && title.trim().isNotEmpty && title.length <= 256) {
+          name = title.trim();
+          if (id == 'bilibili') {
+            key = account['mid'].toString();
+            if (result['code'] != 0 || !RegExp(r'^[1-9]\d{0,18}$').hasMatch(key)) throw _refused(site);
+          } else if (result['status_code'] != 0) {
+            throw _refused(site);
+          }
+          verified = true;
+        }
+      }
     } else if (id == 'huya' && !oneOf(['yyuid']) ||
                id == 'twitch' && !oneOf(['auth-token']) ||
                id == 'kuaishou' && !oneOf(['kuaishou.live.web_st','kuaishou.server.web_st','userId','kuaishou.live.user_st']) ||
                id == 'xiaohongshu' && !oneOf(['web_session']) ||
                id == 'yy' && !oneOf(['yyuid','udb_uid','udb_l','username','yylive_web_token'])) {
-      throw missing;
+      throw missing();
     }
     if (current != null && !current()) throw const Failure(Problem.cancelled,'已取消登录');
     final info = AccountInfo(key,name,now,confirmed:verified,renewable:renewal.isNotEmpty && device.isNotEmpty);
@@ -470,7 +554,15 @@ class AccountBook {
     final profile = await _active('douyu');
     if (profile == null || !profile.info.renewable) {
       if (automatic) return;
-      throw const Failure(Problem.login,'缺少续期信息，请重新登录斗鱼');
+      // Name the exact field that is missing: acf_jwt_token alone cannot renew,
+      // the safeAuth endpoint also needs LTP0 and dy_did from the same login.
+      final lacking = [
+        if (profile == null || profile.renewal.isEmpty) 'LTP0',
+        if (profile == null || profile.device.isEmpty) 'dy_did',
+      ];
+      throw Failure(Problem.login,'安全的续期需要 LTP0 与 dy_did 一起使用，当前缺少 ' +
+          (lacking.isEmpty ? '登录资料' : lacking.join(' 与 ')) +
+          '。请在「高级续期设置」里补齐这两个值（需与上面的登录资料来自同一次登录）');
     }
     final now = DateTime.now();
     if (automatic) {
@@ -480,9 +572,12 @@ class AccountBook {
     }
     _recent = now;
     final instant = now.millisecondsSinceEpoch.toString();
+    // The passport may redirect once before it sets the new session cookies,
+    // so this call follows same-site hops and keeps every hop's Set-Cookie.
     final reply = await _request(Uri.https('passport.douyu.com','/lapi/passport/iframe/safeAuth',{
       'client_id':'1','t':instant,'_':instant,'callback':'axiosJsonpCallback',
-    }),cookie:cookieHeader({'dy_did':profile.device,'LTP0':profile.renewal}),origin:'https://www.douyu.com');
+    }),cookie:cookieHeader({'dy_did':profile.device,'LTP0':profile.renewal}),
+        origin:'https://www.douyu.com',follow:true,tolerateRedirect:true);
     final updated = {...profile.cookies};
     bool changed = false;
     String renewal = profile.renewal;
@@ -498,7 +593,15 @@ class AccountBook {
         updated[part.name] = part.value;
       }
     }
-    if (!changed) throw const Failure(Problem.unavailable,'斗鱼未返回新的登录状态，已保留上一次记录');
+    if (!changed) {
+      // The passport answers a dead LTP0 with a 200 and error:1; quoting its
+      // own words is the difference between "retry" and "log in again".
+      final said = RegExp(r'"msg"\s*:\s*"([^"]{1,120})"').firstMatch(reply.body)?.group(1);
+      final where = reply.hop == null ? '' : '，跳转到了 ' + reply.hop!;
+      throw Failure(Problem.unavailable,'斗鱼没有返回新的登录状态，已保留上一次记录（HTTP ' +
+          reply.status.toString() + where + '，收到 ' + reply.cookies.length.toString() + ' 个 Cookie' +
+          (said == null ? '' : '，平台说：' + said) + '）');
+    }
     await submit('douyu',cookieHeader(updated),device:profile.device,renewal:renewal,revisionAt:revisionAt);
   }
 
@@ -571,7 +674,16 @@ class _SignedSite implements AccountContext,DeadlineTransport,JsonPoster,FilmCom
   @override Future<String?> deviceId() async {
     if (site.id != 'douyu') return null;
     try { await book.renew(automatic:true); } on Failure { /* Preserve the current session. */ }
-    return (await book._active(site.id))?.device;
+    final profile = await book._active(site.id);
+    if (profile == null) return null;
+    // A login that has expired still carries a device id, and the play edge
+    // treats a request signed with it as unauthorised: a stream that plays as
+    // a guest answers 403 the moment that id is used. Fall back to the guest
+    // device instead of borrowing an expired one.
+    if (profile.info.expired) return null;
+    final end = AccountBook._expires(profile.cookies);
+    if (end != null && !end.isAfter(DateTime.now())) return null;
+    return profile.device;
   }
   @override Future<bool> hasLogin() async => await book._active(site.id) != null;
 
