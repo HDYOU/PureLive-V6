@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
 internal class PublicSiteHttp(messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "astra/site_http")
     private val main = Handler(Looper.getMainLooper())
-    private val client = OkHttpClient.Builder()
+    private val client = InsecureTls.apply(OkHttpClient.Builder())
         .cookieJar(CookieJar.NO_COOKIES)
         .followRedirects(false)
         .followSslRedirects(false)

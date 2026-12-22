@@ -6,8 +6,16 @@
          (http://36.25.249.178/al.flv.huya.com/...), which no domain-config can
          cover: a policy that only lists host names leaves those requests to the
          base config, which is cleartext-denied on targetSdk 28+, so the player
-         failed with 2007 / CLEARTEXT_NOT_PERMITTED before reading one byte. -->
-    <base-config cleartextTrafficPermitted="true" />
+         failed with 2007 / CLEARTEXT_NOT_PERMITTED before reading one byte.
+
+         The user trust anchor is for debugging: it lets a proxy CA installed on
+         the device decrypt the https endpoints while we chase this. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="true">huya.com</domain>
