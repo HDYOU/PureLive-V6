@@ -129,6 +129,73 @@ private fun hevcConfigRecord(vps: ByteArray, sps: ByteArray, pps: ByteArray): By
     return out.toByteArray()
 }
 
+/** Reads raw bits and Exp-Golomb codes out of an HEVC RBSP. */
+private class BitReader(private val data: ByteArray) {
+    private var bitPos = 0
+
+    fun bit(): Int {
+        val value = (data[bitPos ushr 3].toInt() ushr (7 - (bitPos and 7))) and 1
+        bitPos++
+        return value
+    }
+
+    fun skip(count: Int) { bitPos += count }
+
+    fun bits(count: Int): Int {
+        var value = 0
+        repeat(count) { value = (value shl 1) or bit() }
+        return value
+    }
+
+    fun ue(): Int {
+        var zeros = 0
+        while (bit() == 0) {
+            zeros++
+            if (zeros > 31) {
+                throw ParserException.createForMalformedContainer("bad HEVC ue(v)", null)
+            }
+        }
+        return ((1 shl zeros) - 1) + if (zeros == 0) 0 else bits(zeros)
+    }
+}
+
+/**
+ * Coded picture size taken from an HEVC SPS RBSP (NAL header already stripped).
+ *
+ * A Format that carries no width and height reaches MediaCodec.configure() as a
+ * zero-sized video format and is rejected there, which the loader reports as 4001
+ * DECODING_FAILED for both the hardware and the software decoder. The stream has
+ * no other place to get the size from, so it is read out of the parameter set.
+ */
+private fun hevcSpsSize(spsRbsp: ByteArray): Pair<Int, Int> {
+    if (spsRbsp.size < 16) {
+        throw ParserException.createForMalformedContainer("short HEVC SPS", null)
+    }
+    val reader = BitReader(spsRbsp)
+    reader.skip(4)                           // sps_video_parameter_set_id
+    val maxSubLayersMinus1 = reader.bits(3)  // sps_max_sub_layers_minus1
+    reader.skip(1)                           // sps_temporal_id_nesting_flag
+    reader.skip(96)                          // general profile_tier_level
+    val profilePresent = BooleanArray(maxSubLayersMinus1)
+    val levelPresent = BooleanArray(maxSubLayersMinus1)
+    for (i in 0 until maxSubLayersMinus1) {
+        profilePresent[i] = reader.bit() == 1
+        levelPresent[i] = reader.bit() == 1
+    }
+    if (maxSubLayersMinus1 > 0) {
+        for (i in maxSubLayersMinus1 until 8) reader.skip(2)  // reserved_zero_2bits
+    }
+    for (i in 0 until maxSubLayersMinus1) {
+        if (profilePresent[i]) reader.skip(88)
+        if (levelPresent[i]) reader.skip(8)
+    }
+    reader.ue()                              // sps_seq_parameter_set_id
+    if (reader.ue() == 3) reader.skip(1)      // chroma_format_idc == 3, plus the plane flag
+    val width = reader.ue()
+    val height = reader.ue()
+    return width to height
+}
+
 class FlvHevcExtractor : Extractor {
 
     private val scratch = ParsableByteArray(4)
@@ -337,9 +404,13 @@ class FlvHevcExtractor : Extractor {
                     }
                     annexB = true
                     nalUnitLengthFieldLength = 4
+                    val (width, height) = hevcSpsSize(rbspOf(sps, minOf(2, sps.size)))
                     output.format(Format.Builder()
                         .setContainerMimeType(MimeTypes.VIDEO_FLV)
                         .setSampleMimeType(MimeTypes.VIDEO_H265)
+                        .setWidth(width)
+                        .setHeight(height)
+                        .setPixelWidthHeightRatio(1f)
                         .setInitializationData(listOf(hevcConfigRecord(vps, sps, pps)))
                         .build())
                     hasOutputFormat = true
