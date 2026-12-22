@@ -380,30 +380,9 @@ class FlvHevcExtractor : Extractor {
         /// Set when the sequence header arrived as Annex-B, which is how Huya's
         /// HEVC lines send it. Samples then need the same conversion.
         private var annexB = false
-        private var measuredFromUs = C.TIME_UNSET
-        private var measuredCount = 0
 
         fun seek() {
             hasOutputKeyframe = false
-            measuredFromUs = C.TIME_UNSET
-            measuredCount = 0
-        }
-
-        /// Derives the frame rate from the tag clock over the first two seconds
-        /// and keeps it for the next stream: a live line has no header field for
-        /// this, and the value has to be known before the codec is configured.
-        private fun measure(timeUs: Long) {
-            if (measuredFromUs == C.TIME_UNSET) {
-                measuredFromUs = timeUs
-                measuredCount = 1
-                return
-            }
-            measuredCount++
-            if (measuredCount != 120) return
-            val span = timeUs - measuredFromUs
-            if (span <= 0) return
-            val rate = (measuredCount - 1) * 1_000_000f / span
-            if (rate >= 10f && rate <= 120f) FlvHevcExtractor.learnedFrameRate = rate
         }
 
         fun consume(data: ParsableByteArray, timeUs: Long): Boolean {
@@ -446,15 +425,10 @@ class FlvHevcExtractor : Extractor {
                     // hint is worse than none: the decoder reads the real size
                     // from the SPS it was configured with either way.
                     val sized = width in 16..8192 && height in 16..8192
-                    // 60 is the rate these Huya HEVC lines run at, so it is the
-                    // right first guess; every later stream in the process uses
-                    // the rate measured above instead.
-                    val frameRate = FlvHevcExtractor.learnedFrameRate.takeIf { it >= 10f } ?: 60f
                     output.format(Format.Builder()
                         .setContainerMimeType(MimeTypes.VIDEO_FLV)
                         .setSampleMimeType(MimeTypes.VIDEO_H265)
                         .apply { if (sized) setWidth(width).setHeight(height) }
-                        .setFrameRate(frameRate)
                         .setPixelWidthHeightRatio(1f)
                         .setInitializationData(listOf(annexBParameterSets(vps, sps, pps)))
                         .build())
@@ -515,7 +489,7 @@ class FlvHevcExtractor : Extractor {
             // order - but they are stamped with the presentation time, which is
             // what the renderer compares against the audio clock.
             if (annexB) {
-                return emitOriginal(data, timeUs, sampleTimeUs, frameType == VIDEO_FRAME_KEYFRAME)
+                return emitOriginal(data, sampleTimeUs, frameType == VIDEO_FRAME_KEYFRAME)
             }
             if (nalUnitLengthFieldLength !in 1..4) return false
             val isKeyframe = frameType == VIDEO_FRAME_KEYFRAME
@@ -580,11 +554,11 @@ class FlvHevcExtractor : Extractor {
         /// clock and the renderer drops it. Room 13579 on c2.mtk.hevc.decoder
         /// held 23.05 fps against a 29.97 fps stream that way. The same
         /// decoder plays a 2560x1440 HEVC line at 59.96 fps with no dropped
-        /// frame once the stamp is the presentation time, so the frame rate is
-        /// measured from the tag clock while the queue gets the display clock.
+        /// frame once the stamp is the presentation time.
+        /// No frame rate is declared: an FLV tag carries none, and the guess
+        /// tried here only changed the number the panel printed.
         private fun emitOriginal(
             data: ParsableByteArray,
-            tagTimeUs: Long,
             presentationTimeUs: Long,
             isKeyframe: Boolean,
         ): Boolean {
@@ -599,7 +573,6 @@ class FlvHevcExtractor : Extractor {
             output.sampleMetadata(presentationTimeUs.coerceAtLeast(0L),
                 if (isKeyframe) C.BUFFER_FLAG_KEY_FRAME else 0, left, 0, null)
             hasOutputKeyframe = true
-            measure(tagTimeUs)
             return true
         }
 
@@ -734,13 +707,6 @@ class FlvHevcExtractor : Extractor {
         private const val AUDIO_FORMAT_AAC = 10
 
         private const val AAC_PACKET_TYPE_SEQUENCE_HEADER = 0
-
-        /// Frame rate measured from the tag clock of the previous stream in this
-        /// process, in fps. An FLV header carries no frame rate, so without this
-        /// Media3 sizes the codec for 30 fps (its fallback when format.frameRate
-        /// is unset) while a Huya 265 line runs at 60, and the decoder is asked
-        /// for half the throughput it needs.
-        private var learnedFrameRate = 0f
 
         private val AUDIO_SAMPLING_RATE_TABLE = intArrayOf(5512, 11025, 22050, 44100)
     }
