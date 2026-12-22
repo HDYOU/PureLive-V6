@@ -472,12 +472,34 @@ class Xiaohongshu extends _DirectorySite with _PagedDirectory,_PagedSearch imple
     return LiveRoomFacts(channel:value,totalViewers:exact,displayedViews:display,followers:followers);
   }
 
+  /// The signed guest API owns the room answer. The share page still gets
+  /// read when the API is unreachable, but the page no longer carries the
+  /// room: the platform renders it on the client and leaves `pageStatus`
+  /// pending, so its failure is reported together with the API's reason.
+  XhsClient? _signedClient;
+
   Future<_RedBroadcast?> _readRoom(String value) async {
     if (!valid(value)) throw const Failure(Problem.malformed,'小红书场次无效');
     final version=_profileVersion;
+    String? refused;
+    try {
+      final data=await (_signedClient??=XhsClient()).room(value);
+      if (version!=_profileVersion) throw const Failure(Problem.cancelled,'小红书账号已切换');
+      // -20011 is the platform's own "no such room" answer.
+      if (data==null) return null;
+      return _RedBroadcast.fromApi(data,value);
+    } on XhsRefused catch (error) {
+      refused=error.message;
+    } on XhsUnavailable catch (error) {
+      refused=error.message;
+    }
     final page=await http.read(Uri.https(home,'/livestream/'+value),headers:headers,maxBytes:8388608);
     if (version!=_profileVersion) throw const Failure(Problem.cancelled,'小红书账号已切换');
-    return _RedBroadcast.read(page,value);
+    try {
+      return _RedBroadcast.read(page,value);
+    } on Failure catch (error) {
+      throw Failure(error.kind,'${error.description}（签名接口：$refused）',httpStatus:error.httpStatus);
+    }
   }
 
   static bool _restricted(Json info) {

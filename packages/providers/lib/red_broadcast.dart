@@ -29,6 +29,44 @@ final class _RedBroadcast {
     if (state['pageStatus']!='success' || info.isEmpty) {
       throw const Failure(Problem.unavailable,'该分享链接已过期或房间号发生变化');
     }
+    return _verify(state,payload,info,host,requested);
+  }
+
+  /// The signed room API answers with `room_info` / `host_info` in
+  /// snake_case. Lift the fields this app reads onto the names the share
+  /// page used, so one verification path serves both sources.
+  static _RedBroadcast? fromApi(XhsRoomData data,String requested) {
+    final info=<String,Object?>{...data.info};
+    void lift(String from,String to) {
+      if (info.containsKey(to) || info[from]==null) return;
+      info[to]=info[from];
+    }
+    lift('room_id','roomId');
+    lift('room_title','roomTitle');
+    lift('room_cover','roomCover');
+    lift('display_member_count','memberCount');
+    lift('display_viewer_count','displayViewerCount');
+    lift('monetize_type','monetizeType');
+    lift('join_limit_types','joinLimitTypes');
+    lift('pull_config','pullConfig');
+    lift('host_id','hostId');
+    final host=<String,Object?>{
+      'nickName':data.host['nick_name']??data.host['nickName'],
+      'avatar':data.host['avatar'],
+      'userId':data.host['user_id']??data.host['userId'],
+      'id':data.host['user_id']??data.host['userId'],
+    };
+    final live=_number(info['status'])==2;
+    final state=<String,Object?>{
+      'pageStatus':'success',
+      'liveStatus':live?'success':'end',
+    };
+    final payload=<String,Object?>{'hostInfo':host,...info,};
+    return _verify(state,payload,info,_map(host),requested);
+  }
+
+  /// The identity rules are shared by the share page and the signed API.
+  static _RedBroadcast? _verify(Json state,Json payload,Json info,Json host,String requested) {
     final title=info['roomTitle'];
     if (payload['hostInfo'] is! Json || title!=null && (title is! String || title.length>4096)) {
       throw const Failure(Problem.malformed,'小红书未返回直播间资料');

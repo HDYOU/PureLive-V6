@@ -11,6 +11,7 @@ import 'package:astra_contracts/astra_contracts.dart';
 import 'package:crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart' show AesCbc, MacAlgorithm, SecretKey, SecretBox, Mac;
 export 'translation_providers.dart';
+import 'xhs_client.dart';
 part 'station_playlist.dart';
 
 part 'bilibili.dart';
