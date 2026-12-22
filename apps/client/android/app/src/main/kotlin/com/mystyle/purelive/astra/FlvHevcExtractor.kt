@@ -191,8 +191,11 @@ private fun hevcSpsSize(spsRbsp: ByteArray): Pair<Int, Int> {
     }
     reader.ue()                              // sps_seq_parameter_set_id
     if (reader.ue() == 3) reader.skip(1)      // chroma_format_idc == 3, plus the plane flag
-    val width = reader.ue()
-    val height = reader.ue()
+    // pic_width/height_in_luma_samples are u(16), not ue(v). Reading them as
+    // exp-Golomb returned 1920x1024 for a 1080p line, and a format whose size
+    // disagrees with the bitstream makes the decoder lay out the wrong surface.
+    val width = reader.bits(16)
+    val height = reader.bits(16)
     return width to height
 }
 
@@ -210,6 +213,12 @@ class FlvHevcExtractor : Extractor {
     private var tagType = 0
     private var tagDataSize = 0
     private var tagTimestampUs = 0L
+    /// The first tag time of the session. Huya's live tags carry a wall clock
+    /// (39.9 s on the reference line), not a media clock, so every sample would
+    /// otherwise sit decades of milliseconds after zero: the player waits for a
+    /// position that far ahead, which shows as a frozen first frame and no audio.
+    /// Media3's own FLV extractor shifts this with a TimestampAdjuster; do the same.
+    private var baseTimestampUs = C.TIME_UNSET
     private var outputSeekMap = false
     private var audioReader: AudioReader? = null
     private var videoReader: VideoReader? = null
@@ -310,7 +319,8 @@ class FlvHevcExtractor : Extractor {
     private fun readTagData(input: ExtractorInput): Boolean {
         var consumed = true
         var sampleOutput = false
-        val timeUs = tagTimestampUs
+        if (baseTimestampUs == C.TIME_UNSET) baseTimestampUs = tagTimestampUs
+        val timeUs = (tagTimestampUs - baseTimestampUs).coerceAtLeast(0L)
         val video = videoReader
         val audio = audioReader
         if (tagType == TAG_TYPE_AUDIO && audio != null) {
@@ -405,11 +415,14 @@ class FlvHevcExtractor : Extractor {
                     annexB = true
                     nalUnitLengthFieldLength = 4
                     val (width, height) = hevcSpsSize(rbspOf(sps, minOf(2, sps.size)))
+                    // Only trust a size that could plausibly be a frame. A wrong
+                    // hint is worse than none: the decoder reads the real size
+                    // from the SPS it was configured with either way.
+                    val sized = width in 16..8192 && height in 16..8192
                     output.format(Format.Builder()
                         .setContainerMimeType(MimeTypes.VIDEO_FLV)
                         .setSampleMimeType(MimeTypes.VIDEO_H265)
-                        .setWidth(width)
-                        .setHeight(height)
+                        .apply { if (sized) setWidth(width).setHeight(height) }
                         .setPixelWidthHeightRatio(1f)
                         .setInitializationData(listOf(annexBParameterSets(vps, sps, pps)))
                         .build())
