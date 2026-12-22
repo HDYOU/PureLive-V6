@@ -46,12 +46,12 @@ final class _BiliLine {
       protocol!=other.protocol || format!=other.format ||
       size!=null && other.size!=null && size!=other.size;
 
-  Line present(String tier) {
+  Line present(String tier,{Map<String,String>? headers}) {
     final container=switch(format) {'flv'=>'FLV','ts'=>'HLS · TS',_=>'HLS · fMP4'};
     return Line(uri,validity:validity,quality:tier,codec:codec,declaredSize:size,
         label:audio.isEmpty?format:container+' · '+audio,origin:origin,
         qualityId:level.toString(),formatId:format=='flv'?'flv':'hls',
-        routeId:route,headers:Bilibili._headers);
+        routeId:route,headers:headers??Bilibili._headers);
   }
 }
 
@@ -342,7 +342,8 @@ extension _BiliPlayback on Bilibili {
     final qualities=tiers.keys.toList()..sort((a,b)=>b.compareTo(a));
     final age=Stopwatch()..start();
     late final StreamInfo result;
-    result=StreamInfo(main.room,ordered.map((row)=>row.$2.$1.present(tiers[served]!)),levels:{
+    result=StreamInfo(main.room,ordered.map((row)=>row.$2.$1.present(tiers[served]!,
+        headers:Bilibili.mediaHeaders(main.room.id.value))),levels:{
       for (final q in qualities) q.toString():tiers[q]!,
     },currentLevel:served.toString(),levelCodecs:available,
         // Opening a room already asked for this tier. A default preference
