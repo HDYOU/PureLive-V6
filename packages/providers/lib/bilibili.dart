@@ -50,9 +50,17 @@ final class Bilibili implements BatchStatusSource, AreaSource, VariantSource, Re
     Capability.search,
     Capability.categories,
   };
+  static const _userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+      'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36';
   static const _headers = {
-    'User-Agent': 'Mozilla/5.0',
+    'User-Agent': _userAgent,
     'Referer': 'https://live.bilibili.com/',
+  };
+  /// 播放请求头：完整 UA、Origin 与房间页 Referer（与上游 mediaHeaders 一致）。
+  static Map<String, String> mediaHeaders(String roomId) => {
+    'User-Agent': _userAgent,
+    'Origin': 'https://live.bilibili.com',
+    'Referer': 'https://live.bilibili.com/' + roomId.trim(),
   };
   static const _api = 'api.live.bilibili.com';
   static String text(Object? v) => v?.toString().trim() ?? '';
