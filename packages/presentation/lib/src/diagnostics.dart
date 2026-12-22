@@ -141,6 +141,65 @@ class _ProxyOptionsState extends State<_ProxyOptions> {
     }
     return '关闭（直连）';
   }
+  String? _frontName(String id) {
+    for (final front in _imageFronts) {
+      if (front.$1==id) return front.$2;
+    }
+    return null;
+  }
+  Map<String,String> get _siteFronts {
+    final raw=s.library.preference('imageProxySites');
+    if (raw is! Map) return const {};
+    return {
+      for (final entry in raw.entries)
+        if (entry.value is String) '${entry.key}':entry.value as String,
+    };
+  }
+  String get _siteSummary {
+    final count=_siteFronts.length;
+    return count==0?'全部跟随全局':'$count 个站点已单独设置';
+  }
+  /// 站点级覆盖：选「跟随全局」清除该站点的键，其余只覆盖那一个站点。
+  Future<void> _pickSiteImageFront() async {
+    final sites=[
+      for (final source in s.catalog.all.whereType<AreaSource>()) (source.id,source.title),
+    ]..sort((a,b)=>a.$2.compareTo(b.$2));
+    if (sites.isEmpty) {notice(context,'当前没有可配置的站点');return;}
+    final overrides=_siteFronts;
+    final picked=await _systemChoice(context,tv,'选择站点',
+        [for (final site in sites)
+          overrides[site.$1]==null?site.$2:'${site.$2}　${_frontName(overrides[site.$1]!)??overrides[site.$1]!}'],
+        info:'站点单独设置后，该站点的封面、头像改走你选的 CDN；其余站点跟随全局设置。',
+        selected:sites.indexWhere((site)=>overrides.containsKey(site.$1)));
+    if (!mounted || picked==null) return;
+    final site=sites[picked];
+    final options=[
+      '跟随全局（${_imageFrontLabel}）',
+      '直连，不用 CDN',
+      for (final front in _imageFronts.skip(1)) front.$2,
+    ];
+    final current=overrides[site.$1];
+    final choice=await _systemChoice(context,tv,site.$2,
+        options,
+        info:'只影响该站点。图片地址仍作为缓存键，不会被替换。',
+        selected:current==null?0:_imageFronts.indexWhere((front)=>front.$1==current)+1);
+    if (!mounted || choice==null) return;
+    final map={...overrides}..remove(site.$1);
+    // options[0] 是「跟随全局」，其后的第 k 项对应 _imageFronts[k-1]。
+    if (choice>0) map[site.$1]=_imageFronts[choice-1].$1;
+    try {
+      if (map.isEmpty) {
+        s.library.setPreference('imageProxySites',null);
+      } else {
+        s.library.setPreference('imageProxySites',map);
+      }
+      setState((){});
+      notice(context,choice==0
+          ? '${site.$2} 已跟随全局，重新进入直播间后生效'
+          : '${site.$2} 的图片将通过${options[choice]}加载，重新进入直播间后生效');
+    } catch (_) {notice(context,'保存失败，请检查存储空间');}
+  }
+
   Future<void> _pickImageFront() async {
     final enabled=s.library.preference('enableImageProxy')==true;
     final current=s.library.preference('imageProxyGlobal');
@@ -190,8 +249,10 @@ class _ProxyOptionsState extends State<_ProxyOptions> {
       const Divider(height:28),
     ],
     _systemLine(tv,'图片 CDN 前置',_pickImageFront,value:_imageFrontLabel),
+    _systemLine(tv,'分站图片 CDN',_pickSiteImageFront,value:_siteSummary),
     const Padding(padding:EdgeInsets.fromLTRB(14,6,14,12),child:Text(
-        '图片域名连不上时，可让封面、头像改走公共 CDN。原图地址仍作为缓存键和请求身份。')),
+        '图片域名连不上时，可让封面、头像改走公共 CDN。分站设置优先于上面的全局选择，'
+        '原图地址仍作为缓存键和请求身份。')),
   ]);
 }
 
