@@ -464,7 +464,14 @@ class FlvHevcExtractor : Extractor {
                 return false
             }
             if (packetType != PACKET_TYPE_NALU || !hasOutputFormat) return false
-            if (annexB) return emitOriginal(data, sampleTimeUs, frameType == VIDEO_FRAME_KEYFRAME)
+            // Huya's HEVC tags are 60 fps with B-frame reordering: the tag time
+            // (DTS) advances by 16-17 ms while the composition time pushes PTS
+            // back by up to ten frames, so 640 of 1300 samples carry a stamp
+            // older than the one before them. Submitting those stamp order makes
+            // the renderer drop almost every frame and the picture freezes on
+            // the first one. Advance on the tag time instead: submission order
+            // already equals decode order, and the clock stays monotonic.
+            if (annexB) return emitOriginal(data, timeUs, frameType == VIDEO_FRAME_KEYFRAME)
             if (nalUnitLengthFieldLength !in 1..4) return false
             val isKeyframe = frameType == VIDEO_FRAME_KEYFRAME
             if (!hasOutputKeyframe && !isKeyframe) return false
