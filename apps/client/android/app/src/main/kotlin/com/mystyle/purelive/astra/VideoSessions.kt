@@ -1307,8 +1307,8 @@ internal class VideoSessions(
                 // parse from a decoder rejection without a debug build.
                 val stage = when {
                     error.errorCode in 1000..1999 -> "解析"
-                    error.errorCode in 3000..3999 -> "解码"
-                    else -> "播放"
+                    error.errorCode in 2000..2999 -> "传输"
+                    else -> "解码"
                 }
                 // The rendered code alone cannot separate a rejected csd from a
                 // rejected sample, so carry the codec's own verdict along: the
