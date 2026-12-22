@@ -81,19 +81,19 @@ String? siteFromImageUrl(String url) {
   if (host.contains('showroom-live.com')) return 'showroom';
   if (host.contains('chzzk')) return 'chzzk';
   if (host.contains('kick.com')) return 'kick';
-  if (host.contains('liveme') || host.contains('bigolive')) return 'liveMe';
+  if (host.contains('liveme') || host.contains('bigolive')) return 'liveme';
   if (host.contains('tiktok') || host.contains('muscdn')) return 'tiktok';
   if (host.contains('youtube') || host.contains('ytimg')) return 'youtube';
   if (host.contains('bigo') || host.contains('livecdn')) return 'bigo';
-  if (host.contains('pandalive') || host.contains('panda')) return 'pandaLive';
-  if (host.contains('fc2') || host.contains('fc2live')) return 'fc2Live';
-  if (host.contains('steam')) return 'steamBroadcast';
-  if (host.contains('jd') || host.contains('jdlive')) return 'jdLive';
-  if (host.contains('kugou')) return 'kugouLive';
-  if (host.contains('baidu') || host.contains('bytedance')) return 'baiduLive';
-  if (host.contains('sixroom')) return 'sixRoom';
-  if (host.contains('looklive')) return 'lookLive';
-  if (host.contains('seventeen')) return 'seventeenLive';
+  if (host.contains('pandalive') || host.contains('panda')) return 'pandalive';
+  if (host.contains('fc2') || host.contains('fc2live')) return 'fc2live';
+  if (host.contains('steam')) return 'steambroadcast';
+  if (host.contains('jd') || host.contains('jdlive')) return 'jdlive';
+  if (host.contains('kugou')) return 'kugoulive';
+  if (host.contains('bdimg') || host.contains('bytedance')) return 'baidulive';
+  if (host.contains('sixroom')) return 'sixroom';
+  if (host.contains('looklive')) return 'looklive';
+  if (host.contains('seventeen')) return 'seventeenlive';
   // ROYAL serves covers from `bgicdn.com`, Stripchat from `strpst.com` and
   // `doppiocdn`; neither sits on the site's own domain.
   if (host.contains('bgicdn')) return 'royal';
