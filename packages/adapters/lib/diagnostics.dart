@@ -71,8 +71,12 @@ mixin _SystemJournal implements LocalDiagnostics {
       if (preference('enableLocalLog')!=true ||
           event.level.index<ReportLevel.read(preference('logLevel')).index) return;
       final now=DateTime.now().millisecondsSinceEpoch;
-      final code=status!=null && status>=100 && status<=599?status:null;
-      final key=event==SystemEvent.stopped && playback!=null
+      // Playback failures carry codes far above the HTTP space (4001 and up),
+      // and dropping them left the warning row with no number to chase.
+      final code=status!=null && status>=100 && status<=9999?status:null;
+      // Every event that carries a report keeps it, not only the terminal one:
+      // a decoder warning is exactly where the detail is needed.
+      final key=playback!=null
           ?event.name+'|v1|'+playback.encoded:event.name;
       _write(()=>_insertLog(now,key,code));
     } catch (_) {
@@ -87,7 +91,7 @@ mixin _SystemJournal implements LocalDiagnostics {
     for (final row in _db.select(
         'SELECT at,event,status FROM runtime_log WHERE at>=? ORDER BY at DESC,rowid DESC LIMIT 500',[since])) {
       final raw=row['event'];
-      if (raw is! String || raw.length>192) continue;
+      if (raw is! String || raw.length>640) continue;
       final prefix=SystemEvent.stopped.name+'|v1|';
       final detail=raw.startsWith(prefix);
       final event=detail?SystemEvent.stopped:SystemEvent.values.where((e)=>e.name==raw).firstOrNull;
@@ -95,7 +99,7 @@ mixin _SystemJournal implements LocalDiagnostics {
       final playback=detail?PlaybackReport.decode(raw.substring(prefix.length)):null;
       final status=row['status'];
       list.add((at:DateTime.fromMillisecondsSinceEpoch(row['at'] as int),event:event,
-          status:status is int && status>=100 && status<=599?status:null,playback:playback));
+          status:status is int && status>=100 && status<=9999?status:null,playback:playback));
     }
     return list;
   }

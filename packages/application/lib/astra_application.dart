@@ -1133,7 +1133,8 @@ final class WatchSession {
     store.recordEvent(kind==Problem.decoder?SystemEvent.decoder:SystemEvent.connection,
         status:_playbackCodeOf(error),
         playback:PlaybackReport.capture(kind,
-            error is Failure?error.playbackCode:PlaybackCode.unknown,owner,audioOnly:false));
+            error is Failure?error.playbackCode:PlaybackCode.unknown,owner,audioOnly:false,
+            detail:error is Failure?error.description:error.toString()));
     if (_restoreTrial(error is Failure?error:null)) return;
     final relay=_playlist;
     final localWindow=relay is RollingPlaylist && relay.producerLost!=null;
@@ -1243,8 +1244,11 @@ final class WatchSession {
     final code=error is! Failure || fault.playbackCode!=PlaybackCode.unknown?fault.playbackCode:
         kind==Problem.transport?PlaybackCode.transport:
         kind==Problem.offline?PlaybackCode.noSource:PlaybackCode.unknown;
+    // `fault.message` already holds the failing stage's own account (the
+    // platform code plus the codec diagnostic), so keep it on the journal row.
     final detail=PlaybackReport.capture(fault.kind,code,owner,
-        audioOnly:lines!=null && selected>=0 && selected<lines.length && lines[selected].audioOnly);
+        audioOnly:lines!=null && selected>=0 && selected<lines.length && lines[selected].audioOnly,
+        detail:fault.description);
     unawaited(_release());
     _hold(null);
     _set(Stage.failed,playback:detail,httpStatus:fault.httpStatus);

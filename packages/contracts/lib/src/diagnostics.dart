@@ -108,16 +108,29 @@ abstract interface class PlaybackDiagnosticSource {
 }
 
 final class PlaybackReport {
-  const PlaybackReport._(this.type,this.code,this.request,this.output,this.audioOnly,this.width,this.height);
+  const PlaybackReport._(this.type,this.code,this.request,this.output,this.audioOnly,this.width,this.height,this.detail);
   final Problem type;
   final PlaybackCode code;
   final DecoderRequest request;
   final ReportedOutput output;
   final bool audioOnly;
   final int width,height;
+  /// What the failing stage itself said: the platform error code, the codec's
+  /// diagnostic info and the size the track was opened with. Without it a
+  /// rendered number such as 4001 cannot tell a rejected csd from a rejected
+  /// sample. Encoded as an eighth field so old rows stay readable.
+  final String detail;
 
   static bool _valid(int size)=>size>1 && size<=32768;
-  static PlaybackReport capture(Problem type,PlaybackCode code,Decoder? owner,{required bool audioOnly}) {
+  /// Keeps one field, so a separator or a newline in a platform message cannot
+  /// break the journal row it is stored in.
+  static String _clip(String value) {
+    final flat=value.replaceAll('|','/').replaceAll('\n',' ').replaceAll('\r',' ').trim();
+    return flat.length>240?flat.substring(0,240):flat;
+  }
+
+  static PlaybackReport capture(Problem type,PlaybackCode code,Decoder? owner,
+      {required bool audioOnly,String detail=''}) {
     DecoderSummary? sample;
     var request=DecoderRequest.unknown;
     try {
@@ -132,18 +145,18 @@ final class PlaybackReport {
     final w=sample?.width??0,h=sample?.height??0;
     final known=!audio && _valid(w) && _valid(h);
     return PlaybackReport._(type,code,request,sample?.output??ReportedOutput.unknown,
-        audio,known?w:0,known?h:0);
+        audio,known?w:0,known?h:0,_clip(detail));
   }
 
   // Use stable enum names, not ordinals. Keep the existing journal schema
   // and retention limits. Older rows contain only the event name.
   String get encoded=>[type.name,code.tag,request.name,output.name,
-      audioOnly?'1':'0',width.toString(),height.toString()].join('|');
+      audioOnly?'1':'0',width.toString(),height.toString(),detail].join('|');
 
   static PlaybackReport? decode(String value) {
-    if (value.length>160) return null;
+    if (value.length>480) return null;
     final parts=value.split('|');
-    if (parts.length!=7 || (parts[4]!='0' && parts[4]!='1')) return null;
+    if ((parts.length!=7 && parts.length!=8) || (parts[4]!='0' && parts[4]!='1')) return null;
     final type=Problem.values.where((x)=>x.name==parts[0]).firstOrNull;
     final code=PlaybackCode.values.where((x)=>x.tag==parts[1]).firstOrNull;
     final request=DecoderRequest.values.where((x)=>x.name==parts[2]).firstOrNull;
@@ -151,12 +164,14 @@ final class PlaybackReport {
     final w=int.tryParse(parts[5]),h=int.tryParse(parts[6]);
     if (type==null || code==null || request==null || output==null || w==null || h==null) return null;
     if ((w!=0 || h!=0) && (parts[4]=='1' || !_valid(w) || !_valid(h))) return null;
-    return PlaybackReport._(type,code,request,output,parts[4]=='1',w,h);
+    return PlaybackReport._(type,code,request,output,parts[4]=='1',w,h,
+        parts.length==8?parts[7]:'');
   }
 
   String get summary=>'type='+type.name+' code='+code.tag+' requested='+request.name+
       ' output='+output.name+' audioOnly='+audioOnly.toString()+
-      ' video='+(width==0?'none':width.toString()+'x'+height.toString());
+      ' video='+(width==0?'none':width.toString()+'x'+height.toString())+
+      (detail.isEmpty?'':' detail='+detail);
 }
 
 typedef SystemRow=({DateTime at,SystemEvent event,int? status,PlaybackReport? playback});
