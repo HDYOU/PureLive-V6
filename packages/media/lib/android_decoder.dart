@@ -276,10 +276,19 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
         final kind = code >= 2000 && code < 3000
             ? Problem.transport
             : Problem.decoder;
+        // Carry the stage into the journal as well: without it 4001, 4003 and
+        // every 2xxx transport failure land on the row as one unknown code.
+        final stage = code == 4001
+            ? PlaybackCode.decoderRuntime
+            : code == 4003
+                ? PlaybackCode.decoderInit
+                : kind == Problem.transport
+                    ? PlaybackCode.transport
+                    : PlaybackCode.unknown;
         final detail=data['reason'];
         instance._failed.add(Failure(kind, detail is String && detail.isNotEmpty
             ? '播放失败（$code · $detail），请重试或切换线路'
-            : '播放失败（$code），请重试或切换线路'));
+            : '播放失败（$code），请重试或切换线路',playbackCode:stage));
       }
     });
   }
