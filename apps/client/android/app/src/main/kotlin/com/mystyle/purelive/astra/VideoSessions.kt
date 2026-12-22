@@ -46,7 +46,7 @@ internal class VideoSessions(
     private val wallAudio = WallAudioFocus(context)
     private val otherStreams = StreamPlaybackHost(context, engine, wallAudio)
     // Share connections but keep request headers scoped to a single output.
-    private val mediaHttp = OkHttpClient.Builder()
+    private val mediaHttp = InsecureTls.apply(OkHttpClient.Builder())
         .connectTimeout(9500, TimeUnit.MILLISECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followSslRedirects(false)
