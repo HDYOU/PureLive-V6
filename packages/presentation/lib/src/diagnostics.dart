@@ -125,6 +125,42 @@ class _ProxyOptionsState extends State<_ProxyOptions> {
       setState(()=>item.result='已保存，新建连接时生效');
     } catch (_) { notice(context,'保存失败，请检查本地存储'); }
   }
+  static const _imageFronts=[
+    ('none','关闭（直连）'),
+    ('baidu','百度'),
+    ('sougou','搜狗'),
+    ('wsrv','wsrv.nl'),
+    ('wp','i2.wp.com'),
+  ];
+  String get _imageFrontLabel {
+    final id=s.library.preference('imageProxyGlobal');
+    final enabled=s.library.preference('enableImageProxy')==true;
+    if (!enabled) return '关闭（直连）';
+    for (final front in _imageFronts) {
+      if (front.$1==id) return front.$2;
+    }
+    return '关闭（直连）';
+  }
+  Future<void> _pickImageFront() async {
+    final enabled=s.library.preference('enableImageProxy')==true;
+    final current=s.library.preference('imageProxyGlobal');
+    final picked=await _systemChoice(context,tv,'图片 CDN 前置',
+        [for (final front in _imageFronts) front.$2],
+        info:'封面、头像和分区图的下载地址改走所选 CDN，原图地址仍作为缓存键和请求身份，不会被替换。'
+            '仅当图片域名连不上时使用。',
+        selected:enabled?_imageFronts.indexWhere((front)=>front.$1==current):0);
+    if (!mounted || picked==null) return;
+    final target=_imageFronts[picked];
+    try {
+      s.library.setPreference('imageProxyGlobal',target.$1);
+      s.library.setPreference('enableImageProxy',target.$1!='none');
+      setState((){});
+      notice(context,target.$1=='none'
+          ? '已改为直连，重新进入直播间后生效'
+          : '图片将通过${target.$2}加载，重新进入直播间后生效');
+    } catch (_) {notice(context,'保存失败，请检查存储空间');}
+  }
+
   @override
   Widget build(BuildContext context)=>_systemPanel(context,tv,ClientWords.of(context,'网络与代理'),[
     for(final item in routes) ...[
@@ -153,6 +189,9 @@ class _ProxyOptionsState extends State<_ProxyOptions> {
         child:Semantics(liveRegion:true,child:Text(item.result!))),
       const Divider(height:28),
     ],
+    _systemLine(tv,'图片 CDN 前置',_pickImageFront,value:_imageFrontLabel),
+    const Padding(padding:EdgeInsets.fromLTRB(14,6,14,12),child:Text(
+        '图片域名连不上时，可让封面、头像改走公共 CDN。原图地址仍作为缓存键和请求身份。')),
   ]);
 }
 

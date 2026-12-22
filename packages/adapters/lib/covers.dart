@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:convert';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:http/io_client.dart';
+import 'image_proxy.dart';
 import 'routes.dart';
 import 'dart:collection';
 import 'dart:typed_data';
@@ -194,7 +195,10 @@ final class CoverPool implements ManagedCovers,ReclaimableCovers {
           return;
         }
       }
-      final request = http.AbortableRequest('GET',uri,abortTrigger:job.abort.future);
+      // The CDN front changes only where the bytes come from; [uri] stays the
+      // cache key, the download record and the widget URL.
+      final source = imageProxyUrl(settings,uri.toString());
+      final request = http.AbortableRequest('GET',Uri.parse(source),abortTrigger:job.abort.future);
       if (job.force) request.headers['Cache-Control']='no-cache';
       request.maxRedirects = 3;
       request.headers['Accept'] = 'image/webp,image/png,image/jpeg,image/*';
