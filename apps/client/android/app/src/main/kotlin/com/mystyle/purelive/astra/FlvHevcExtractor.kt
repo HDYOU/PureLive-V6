@@ -282,13 +282,19 @@ class FlvHevcExtractor : Extractor {
         val output = checkNotNull(extractorOutput)
         headerBuffer.setPosition(0)
         headerBuffer.skipBytes(4)
-        val flags = headerBuffer.readUnsignedByte()
-        val hasAudio = (flags and 0x04) != 0
-        val hasVideo = (flags and 0x01) != 0
-        if (hasAudio && audioReader == null) {
+        headerBuffer.skipBytes(1)                 // flags: not reliable, see below
+        // The header flags cannot be trusted on this edge. tx.flv.huya.com
+        // answers the HEVC (imgplus) rendition with flags 0x01 - video only -
+        // while the tags that follow still carry a full AAC track: 179 audio
+        // tags in the first 600 KB of room 13579. Declaring the tracks from
+        // those flags dropped every audio tag, and the room played with a
+        // picture and no sound. Both tracks are always declared; a track that
+        // never receives a tag simply ends up with no format, which no track
+        // selector picks.
+        if (audioReader == null) {
             audioReader = AudioReader(output.track(TAG_TYPE_AUDIO, C.TRACK_TYPE_AUDIO))
         }
-        if (hasVideo && videoReader == null) {
+        if (videoReader == null) {
             videoReader = VideoReader(output.track(TAG_TYPE_VIDEO, C.TRACK_TYPE_VIDEO))
         }
         output.endTracks()
