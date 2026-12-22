@@ -853,19 +853,38 @@ class Douyin extends _DirectorySite implements RoomPartitionSource, PreferredPla
   List<Line> qualities(Json room) =>
       _DouyinQuality.read(this,_streamObject(room['stream_url']));
 
+  static const _feedPath='/webcast/feed/';
+  static const _feedQuery=<String,String>{
+    'aid': '6383',
+    'app_name': 'douyin_web',
+    'need_map': '1',
+    'is_draw': '1',
+    'inner_from_drawer': '0',
+    'enter_source': 'web_homepage_hot_web_live_card',
+    'source_key': 'web_homepage_hot_web_live_card',
+  };
+
   @override
   Future<List<Room>> directory(int page) async {
     final generation=_profileVersion;
-    final response = await data(home, '/webcast/feed/', {
-      'aid': '6383',
-      'app_name': 'douyin_web',
-      'need_map': '1',
-      'is_draw': '1',
-      'inner_from_drawer': '0',
-      'enter_source': 'web_homepage_hot_web_live_card',
-      'source_key': 'web_homepage_hot_web_live_card',
-    });
-    if (generation!=_profileVersion) throw const Failure(Problem.cancelled,'账号已更改，请刷新列表');
+    Future<Json> draw(String host,String referer) async {
+      final body=await http.read(Uri.https(host,_feedPath,_feedQuery),
+          headers:{...headers,'Referer':referer},maxBytes:8388608);
+      if (generation!=_profileVersion) throw const Failure(Problem.cancelled,'账号已更改，请刷新列表');
+      final response=jsonDecode(body);
+      if (response is! Json) throw const Failure(Problem.malformed,'未识别抖音推荐响应');
+      return response;
+    }
+    Json response;
+    try {
+      response=await draw(home,'https://live.douyin.com/');
+    } on Failure catch (failure) {
+      if (failure.kind==Problem.cancelled) rethrow;
+      // live.douyin.com's edge answers some networks with a bare 444 and no
+      // body. webcast.amemv.com serves the same recommendation draw from the
+      // same parameters, so the page keeps working instead of failing.
+      response=await draw('webcast.amemv.com','https://www.douyin.com/');
+    }
     return _roomCards(response['data']);
   }
 
