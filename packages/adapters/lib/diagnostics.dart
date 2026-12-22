@@ -58,6 +58,8 @@ mixin _SystemJournal implements LocalDiagnostics {
     }
   }
 
+  static const _reportMark='|v1|';
+
   void _insertLog(int stamp,String key,int? code) {
     _db.execute('INSERT INTO runtime_log(at,event,status) VALUES(?,?,?)',[stamp,key,code]);
     _db.execute('DELETE FROM runtime_log WHERE at<? OR rowid <= '
@@ -77,7 +79,7 @@ mixin _SystemJournal implements LocalDiagnostics {
       // Every event that carries a report keeps it, not only the terminal one:
       // a decoder warning is exactly where the detail is needed.
       final key=playback!=null
-          ?event.name+'|v1|'+playback.encoded:event.name;
+          ?event.name+_reportMark+playback.encoded:event.name;
       _write(()=>_insertLog(now,key,code));
     } catch (_) {
       // A busy disk must not turn logging into a playback error.
@@ -92,11 +94,14 @@ mixin _SystemJournal implements LocalDiagnostics {
         'SELECT at,event,status FROM runtime_log WHERE at>=? ORDER BY at DESC,rowid DESC LIMIT 500',[since])) {
       final raw=row['event'];
       if (raw is! String || raw.length>640) continue;
-      final prefix=SystemEvent.stopped.name+'|v1|';
-      final detail=raw.startsWith(prefix);
-      final event=detail?SystemEvent.stopped:SystemEvent.values.where((e)=>e.name==raw).firstOrNull;
+      // Every event may carry a report now, so split on the marker instead of
+      // testing one hard-coded event name: rows written as `decoder|v1|...` were
+      // read back as unknown events and dropped, which made the warning vanish.
+      final mark=raw.indexOf(_reportMark);
+      final name=mark<0?raw:raw.substring(0,mark);
+      final event=SystemEvent.values.where((e)=>e.name==name).firstOrNull;
       if (event==null) continue;
-      final playback=detail?PlaybackReport.decode(raw.substring(prefix.length)):null;
+      final playback=mark<0?null:PlaybackReport.decode(raw.substring(mark+_reportMark.length));
       final status=row['status'];
       list.add((at:DateTime.fromMillisecondsSinceEpoch(row['at'] as int),event:event,
           status:status is int && status>=100 && status<=9999?status:null,playback:playback));
