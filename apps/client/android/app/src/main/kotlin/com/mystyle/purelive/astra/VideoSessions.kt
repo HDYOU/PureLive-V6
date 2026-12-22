@@ -1310,11 +1310,32 @@ internal class VideoSessions(
                     error.errorCode in 3000..3999 -> "解码"
                     else -> "播放"
                 }
+                // The rendered code alone cannot separate a rejected csd from a
+                // rejected sample, so carry the codec's own verdict along: the
+                // MediaCodec error code, its diagnostic info, and the size the
+                // track was configured with.
+                val causeChain = buildString {
+                    var cause: Throwable? = error.cause
+                    var depth = 0
+                    while (cause != null && depth < 4) {
+                        if (depth > 0) append(" < ")
+                        append(cause.javaClass.simpleName)
+                        if (cause is android.media.MediaCodec.CodecException) {
+                            append('[').append(cause.errorCode).append(' ')
+                                .append(cause.diagnosticInfo ?: "").append(']')
+                        }
+                        append(':').append((cause.message ?: "").take(90))
+                        cause = cause.cause
+                        depth++
+                    }
+                }.take(240)
                 val detail = buildString {
                     if (hevcFlvMode) append("hevcFlv/")
                     append(stage).append('/').append(error.errorCodeName)
                     append("/").append(player.videoFormat?.sampleMimeType ?: "-")
                     append("/").append(codecName ?: "-")
+                    player.videoFormat?.let { append('/').append(it.width).append('x').append(it.height) }
+                    if (causeChain.isNotEmpty()) append('/').append(causeChain)
                 }
                 emit("failure", error.errorCode, detail)
             }
