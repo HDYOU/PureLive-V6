@@ -411,7 +411,7 @@ class FlvHevcExtractor : Extractor {
                         .setWidth(width)
                         .setHeight(height)
                         .setPixelWidthHeightRatio(1f)
-                        .setInitializationData(listOf(hevcConfigRecord(vps, sps, pps)))
+                        .setInitializationData(listOf(annexBParameterSets(vps, sps, pps)))
                         .build())
                     hasOutputFormat = true
                     return false
@@ -464,7 +464,7 @@ class FlvHevcExtractor : Extractor {
                 return false
             }
             if (packetType != PACKET_TYPE_NALU || !hasOutputFormat) return false
-            if (annexB) return emitAnnexB(data, sampleTimeUs, frameType == VIDEO_FRAME_KEYFRAME)
+            if (annexB) return emitOriginal(data, sampleTimeUs, frameType == VIDEO_FRAME_KEYFRAME)
             if (nalUnitLengthFieldLength !in 1..4) return false
             val isKeyframe = frameType == VIDEO_FRAME_KEYFRAME
             if (!hasOutputKeyframe && !isKeyframe) return false
@@ -502,6 +502,37 @@ class FlvHevcExtractor : Extractor {
         /// One FLV video tag of an Annex-B line is one access unit: the start codes
         /// become four-byte lengths, so the sample matches the hvcC record the
         /// decoder was configured with.
+        /// VPS/SPS/PPS as one Annex-B blob, start codes kept.
+        ///
+        /// Both decoders on the reference device rejected the hvcC record at
+        /// configure time (c2.mtk.hevc.decoder answered 0x80000000,
+        /// c2.android.hevc.decoder answered 0xe), so the record is not the shape
+        /// this platform expects. The C2 HEVC decoder parses csd-0 either way:
+        /// a leading 0x01 means an hvcC record, anything else is read as
+        /// parameter sets separated by start codes.
+        private fun annexBParameterSets(vps: ByteArray, sps: ByteArray, pps: ByteArray): ByteArray {
+            val out = java.io.ByteArrayOutputStream(vps.size + sps.size + pps.size + 12)
+            for (nal in listOf(vps, sps, pps)) {
+                out.write(0); out.write(0); out.write(0); out.write(1)
+                out.write(nal, 0, nal.size)
+            }
+            return out.toByteArray()
+        }
+
+        /// Passes the tag through untouched: this line is Annex-B end to end.
+        private fun emitOriginal(data: ParsableByteArray, sampleTimeUs: Long, isKeyframe: Boolean): Boolean {
+            if (!hasOutputKeyframe && !isKeyframe) return false
+            val left = data.bytesLeft()
+            if (left <= 0) return false
+            val raw = ByteArray(left)
+            data.readBytes(raw, 0, left)
+            output.sampleData(ParsableByteArray(raw), left)
+            output.sampleMetadata(sampleTimeUs,
+                if (isKeyframe) C.BUFFER_FLAG_KEY_FRAME else 0, left, 0, null)
+            hasOutputKeyframe = true
+            return true
+        }
+
         private fun emitAnnexB(data: ParsableByteArray, sampleTimeUs: Long, isKeyframe: Boolean): Boolean {
             if (!hasOutputKeyframe && !isKeyframe) return false
             val left = data.bytesLeft()
