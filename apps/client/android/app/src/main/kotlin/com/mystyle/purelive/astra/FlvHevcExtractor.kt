@@ -509,14 +509,14 @@ class FlvHevcExtractor : Extractor {
                 return false
             }
             if (packetType != PACKET_TYPE_NALU || !hasOutputFormat) return false
-            // Huya's HEVC tags are 60 fps with B-frame reordering: the tag time
-            // (DTS) advances by 16-17 ms while the composition time pushes PTS
-            // back by up to ten frames, so 640 of 1300 samples carry a stamp
-            // older than the one before them. Submitting those stamp order makes
-            // the renderer drop almost every frame and the picture freezes on
-            // the first one. Advance on the tag time instead: submission order
-            // already equals decode order, and the clock stays monotonic.
-            if (annexB) return emitOriginal(data, timeUs, frameType == VIDEO_FRAME_KEYFRAME)
+            // Huya's HEVC tags reorder by up to ten frames: the tag clock (DTS)
+            // steps by 16-17 ms or 33-34 ms while the composition time adds the
+            // display offset. Samples still enter in tag order - that is decode
+            // order - but they are stamped with the presentation time, which is
+            // what the renderer compares against the audio clock.
+            if (annexB) {
+                return emitOriginal(data, timeUs, sampleTimeUs, frameType == VIDEO_FRAME_KEYFRAME)
+            }
             if (nalUnitLengthFieldLength !in 1..4) return false
             val isKeyframe = frameType == VIDEO_FRAME_KEYFRAME
             if (!hasOutputKeyframe && !isKeyframe) return false
@@ -572,7 +572,22 @@ class FlvHevcExtractor : Extractor {
         }
 
         /// Passes the tag through untouched: this line is Annex-B end to end.
-        private fun emitOriginal(data: ParsableByteArray, sampleTimeUs: Long, isKeyframe: Boolean): Boolean {
+        ///
+        /// The sample carries its presentation time, not the tag time. These
+        /// tags reorder by up to ten frames, so the tag clock (decode time)
+        /// sits below the moment the frame is meant to be shown: a sample
+        /// stamped 0-330 ms early reads as already late against the audio
+        /// clock and the renderer drops it. Room 13579 on c2.mtk.hevc.decoder
+        /// held 23.05 fps against a 29.97 fps stream that way. The same
+        /// decoder plays a 2560x1440 HEVC line at 59.96 fps with no dropped
+        /// frame once the stamp is the presentation time, so the frame rate is
+        /// measured from the tag clock while the queue gets the display clock.
+        private fun emitOriginal(
+            data: ParsableByteArray,
+            tagTimeUs: Long,
+            presentationTimeUs: Long,
+            isKeyframe: Boolean,
+        ): Boolean {
             if (!hasOutputKeyframe && !isKeyframe) return false
             val left = data.bytesLeft()
             if (left <= 0) return false
@@ -581,10 +596,10 @@ class FlvHevcExtractor : Extractor {
             // the size of an I-frame, and at 60 fps the resulting GC pauses are
             // themselves a source of dropped frames.
             output.sampleData(data, left)
-            output.sampleMetadata(sampleTimeUs,
+            output.sampleMetadata(presentationTimeUs.coerceAtLeast(0L),
                 if (isKeyframe) C.BUFFER_FLAG_KEY_FRAME else 0, left, 0, null)
             hasOutputKeyframe = true
-            measure(sampleTimeUs)
+            measure(tagTimeUs)
             return true
         }
 
