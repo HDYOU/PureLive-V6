@@ -23,9 +23,11 @@ String _biliCodec(Object? value)=>switch(Bilibili.text(value).toLowerCase()) {
 // can describe a different tier, resolution and instantaneous bandwidth.
 final class _BiliLine {
   _BiliLine(this.uri,this.level,this.accepts,this.protocol,this.format,this.codec,
-      this.audio,this.size,this.average)
+      this.audio,this.size,this.average,{this.headers})
       : validity=_MediaDeadlines.of('bilibili',uri);
   final Uri uri;
+  /// Media headers this very delivery needs. Null keeps the site default.
+  final Map<String,String>? headers;
   final MediaValidity? validity;
   final int level,average;
   final Set<int> accepts;
@@ -51,7 +53,7 @@ final class _BiliLine {
     return Line(uri,validity:validity,quality:tier,codec:codec,declaredSize:size,
         label:audio.isEmpty?format:container+' · '+audio,origin:origin,
         qualityId:level.toString(),formatId:format=='flv'?'flv':'hls',
-        routeId:route,headers:Bilibili._headers);
+        routeId:route,headers:headers??Bilibili._headers);
   }
 }
 
@@ -181,6 +183,10 @@ extension _BiliPlayback on Bilibili {
     };
     final levels=<int,String>{};
     final all=<_BiliLine>[];
+    // Stream names the gateway takes: the codec's `base_url` file without its
+    // container extension. fmp4 serves `<name>/index.m3u8`, so that form
+    // contributes its directory instead of `index`.
+    final streamNames=<String>[];
     for (final stream in _rows(play['stream'])) {
       final protocol=Bilibili.text(stream['protocol_name']);
       for (final format in _rows(stream['format'])) {
@@ -205,6 +211,14 @@ extension _BiliPlayback on Bilibili {
           final average=_biliQuality(media['realtime_avg_bw']);
           final base=Bilibili.text(variant['base_url']);
           if (!base.startsWith('/') || base.startsWith('//') || base.contains('\\')) continue;
+          final segments=base.split('/').where((segment)=>segment.isNotEmpty).toList();
+          if (segments.isNotEmpty) {
+            final file=segments.last;
+            final dot=file.indexOf('.');
+            var name=(dot<0?file:file.substring(0,dot)).trim();
+            if (name=='index' && segments.length>1) name=segments[segments.length-2].trim();
+            if (name.isNotEmpty && name!='index' && !streamNames.contains(name)) streamNames.add(name);
+          }
           for (final edge in _rows(variant['url_info'])) {
             final host=Bilibili.text(edge['host']);
             final origin=Uri.tryParse(host);
@@ -221,7 +235,84 @@ extension _BiliPlayback on Bilibili {
         }
       }
     }
+    // A signed-out `getRoomPlayInfo` stops at 250 even when the room
+    // publishes 原画 or above: the platform withholds the tier from guests.
+    // The play gateway still hands it out with `try_look=1`, as an HLS master
+    // whose variants carry `BILI-QN`, so ask it for the names just read.
+    if (streamNames.isNotEmpty) {
+      try {
+        final gateway=await _gatewayLines(room,requested,streamNames);
+        if (gateway.lines.isNotEmpty) {
+          all.addAll(gateway.lines);
+          for (final tier in gateway.levels.entries) {
+            levels.putIfAbsent(tier.key,()=>tier.value);
+          }
+        }
+      } on TimeoutException {
+        // Optional: the standard answer is already usable.
+      } on Failure {
+        // Optional: never hide a standard line behind a gateway refusal.
+      }
+    }
     return (room:status,lines:all,levels:levels,rotate:false);
+  }
+
+  /// The guest tiers of [names] from `xlive/play-gateway/master/url`, highest
+  /// first. [requested] below 原画 asks for 原画 anyway: 0 lets the gateway
+  /// answer with the lowest tier only.
+  Future<({List<_BiliLine> lines,Map<int,String> levels})> _gatewayLines(
+      Room room,int requested,List<String> names) async {
+    final qn=requested<10000?10000:requested;
+    final lines=<_BiliLine>[];
+    final levels=<int,String>{};
+    final seen=<Uri>{};
+    for (final name in names.take(6)) {
+      final uri=Uri.https('api.live.bilibili.com','/xlive/play-gateway/master/url',{
+        'cid':room.chatRoom.value,'mid':'0','pt':'web','p2p_type':'1','net':'0',
+        'free_type':'0','build':'0','feature':'0','qn':qn.toString(),
+        'drm_type':'0,1,2,3','cam_id':'0','stream_name':name,'try_look':'1',
+      });
+      final String body;
+      try {
+        body=await http.read(uri,headers:_biliGatewayHeaders,maxBytes:524288)
+            .timeout(const Duration(seconds:3));
+      } on TimeoutException {
+        continue;
+      } on Failure {
+        continue;
+      }
+      if (!body.trimLeft().startsWith('#EXTM3U')) continue;
+      String? pending;
+      for (final raw in const LineSplitter().convert(body)) {
+        final line=raw.trim();
+        if (line.startsWith('#EXT-X-STREAM-INF:')) {
+          pending=line.substring('#EXT-X-STREAM-INF:'.length);
+          continue;
+        }
+        if (pending==null || line.isEmpty || line.startsWith('#')) continue;
+        final attributes=_hlsAttributes(pending);
+        pending=null;
+        final level=int.tryParse(attributes['BILI-QN']??'');
+        final link=Uri.tryParse(line);
+        if (level==null || level<=0 || link==null || link.host.isEmpty ||
+            !const {'http','https'}.contains(link.scheme) || link.userInfo.isNotEmpty) continue;
+        if (!seen.add(link)) continue;
+        final resolution=RegExp(r'^(\d+)x(\d+)$').firstMatch(attributes['RESOLUTION']??'');
+        final width=resolution==null?0:int.tryParse(resolution.group(1)!)??0;
+        final height=resolution==null?0:int.tryParse(resolution.group(2)!)??0;
+        final sized=width>0 && height>0 && width<=16384 && height<=16384;
+        final codec=_biliCodec(
+            (attributes['CODECS']??'').split(',').first.trim().split('.').first);
+        final format=link.path.endsWith('/index.m3u8')?'fmp4':'ts';
+        lines.add(_BiliLine(link,level,{level},'http_hls',format,codec,'',
+            sized?(width:width,height:height):null,
+            int.tryParse(attributes['BANDWIDTH']??'')??0,headers:_biliGatewayHeaders));
+        levels[level]=_biliTier(level,attributes['BILI-DISPLAY']);
+        if (lines.length>=64) break;
+      }
+    }
+    lines.sort((a,b)=>b.level.compareTo(a.level));
+    return (lines:lines,levels:levels);
   }
 
   Future<StreamInfo> _selectStreams(Room room,String level,String route,String codec,
@@ -441,4 +532,40 @@ extension _BiliPlayback on Bilibili {
     }
     throw const Failure(Problem.unavailable,'当前轮播片段已结束，请刷新直播间');
   }
+}
+
+// The gateway is an ordinary HLS master read; a desktop UA keeps it from
+// answering the mobile layout, and no cookie is required for `try_look=1`.
+const _biliGatewayHeaders={
+  'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36',
+  'Referer':'https://live.bilibili.com/',
+  'Accept':'*/*',
+};
+
+/// The attributes of one `#EXT-X-STREAM-INF` line: `KEY=VALUE` split on
+/// commas that are not inside a quoted value.
+Map<String,String> _hlsAttributes(String text) {
+  final result=<String,String>{};
+  final key=StringBuffer(),value=StringBuffer();
+  var inKey=true,quoted=false;
+  void flush() {
+    final name=key.toString().trim();
+    if (name.isNotEmpty) result[name]=value.toString();
+    key.clear();value.clear();inKey=true;
+  }
+  for (var i=0;i<text.length;i++) {
+    final ch=text[i];
+    if (inKey) {
+      if (ch=='=') { inKey=false; } else { key.write(ch); }
+    } else if (ch=='"') {
+      quoted=!quoted;
+    } else if (ch==',' && !quoted) {
+      flush();
+    } else {
+      value.write(ch);
+    }
+  }
+  flush();
+  return result;
 }
