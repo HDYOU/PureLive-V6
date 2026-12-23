@@ -116,6 +116,63 @@ class _FlightCanvasState extends State<_FlightCanvas>
   bool _scroll = true,_top = false,_bottom = false;
   int _fixedSeconds = 6;
 
+  // The overlay rasterizes only the band that holds ink. Heights snap to a
+  // few coarse tiers so a burst of arrivals cannot resize the layer on every
+  // frame: growth applies at once, shrinking waits for the room to go quiet.
+  static const _tiers=<double>[0,.25,.5,.75,1];
+  int _tier=_tiers.length-1;
+  Timer? _shrink;
+
+  /// Bottom edge, in logical coordinates, of everything this overlay would
+  /// paint right now. Reads lane slots instead of calling [origin], whose
+  /// packing state must stay untouched outside the paint pass.
+  double _inkBottom() {
+    final rows=_model.capacity,pitch=_model.height,full=_model.size.height;
+    var bottom=0.0;
+    if (rows>0 && pitch>0) {
+      final first=_model.firstRow;
+      for (final item in _model.lanes.visible) {
+        if (item.lane>=rows) continue;
+        final ink=item.value.painter;
+        final end=first+item.lane*pitch+(pitch-ink.height)/2+ink.height+
+            _flightBleed(ink.inkPad);
+        if (end>bottom) bottom=end;
+      }
+    }
+    for (final band in _model.pinnedBands) {
+      final box=_model.pinnedBounds(band.key,band.value.$1.painter);
+      if (!box.isEmpty && box.bottom>bottom) bottom=box.bottom;
+    }
+    return bottom<=0?0:math.min(bottom,full);
+  }
+
+  int _tierFor(double bottom) {
+    final full=_model.size.height;
+    if (full<=0 || bottom<=0) return 0;
+    for (var i=1;i<_tiers.length;i++) {
+      if (_tiers[i]*full>=bottom-0.5) return i;
+    }
+    return _tiers.length-1;
+  }
+
+  void _reflow() {
+    if (!mounted) return;
+    final want=_tierFor(_inkBottom());
+    if (want>_tier) {
+      _shrink?.cancel();
+      _shrink=null;
+      setState(()=>_tier=want);
+      return;
+    }
+    if (want>=_tier || _shrink!=null) return;
+    _shrink=Timer(const Duration(milliseconds:600),() {
+      _shrink=null;
+      if (!mounted) return;
+      final next=_tierFor(_inkBottom());
+      if (next<_tier) setState(()=>_tier=next);
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -312,6 +369,7 @@ class _FlightCanvasState extends State<_FlightCanvas>
       if (ticker.isActive) ticker.stop();
       if (_drawable && (!_running || _parked)) _watchPausedPosters();
     }
+    _reflow();
   }
 
   // A fixed emote may finish loading during a rest. The poster can
@@ -655,6 +713,7 @@ class _FlightCanvasState extends State<_FlightCanvas>
       _model._trace.tick(_sleeping || _model.lanes.visible.isEmpty?0:advance.inMicroseconds,waiting,_fps);
     }
     _model.step(advance,localOnly:_localOnly,prepare:_prepareFrame);
+    _reflow();
     _sleeping=false;
     if (!_animate) {
       _sync();
@@ -695,7 +754,20 @@ class _FlightCanvasState extends State<_FlightCanvas>
 
   @override
   Widget build(BuildContext context) => IgnorePointer(
-    child:RepaintBoundary(child:CustomPaint(painter:_PaintFlights(_model),willChange:true)),
+    child:LayoutBuilder(builder:(context,constraints) {
+      final full=constraints.biggest;
+      // Lane slots, hit tests and pin bands all live in the player's own
+      // coordinates. Only the painted band shrinks, never the model.
+      if (full.width>0 && full.height>0 && full.isFinite && _model.size!=full) {
+        _model.size=full;
+        _tier=_tiers.length-1;
+      }
+      return Align(alignment:Alignment.topCenter,child:SizedBox(
+        width:full.width.isFinite?full.width:null,
+        height:full.height.isFinite?_tiers[_tier]*full.height:0,
+        child:RepaintBoundary(child:CustomPaint(painter:_PaintFlights(_model),willChange:true)),
+      ));
+    }),
   );
 
   @override
@@ -704,6 +776,8 @@ class _FlightCanvasState extends State<_FlightCanvas>
     PaintingBinding.instance.systemFonts.removeListener(_prints.clear);
     unawaited(_sub.cancel());
     _idle?.cancel();
+    _shrink?.cancel();
+    _shrink=null;
     ticker.dispose();
     _discardPending();
     _model.dispose();
@@ -982,6 +1056,11 @@ class _FlightModel extends ChangeNotifier {
       canvas.restore();
     }
   }
+
+  // The canvas only covers the band that actually holds ink, so the scheduler
+  // needs the pinned bands and their boxes without walking the paint pass.
+  Iterable<MapEntry<int,(_PaintedMessage,Duration,Duration)>> get pinnedBands => _fixed.entries;
+  Rect pinnedBounds(int slot,_FlightText painter)=>_pinBounds(slot,painter);
   double portion = 1;
   int maximum = 48;
   bool reverse = false,compact = false;
@@ -1228,7 +1307,7 @@ class _PaintFlights extends CustomPainter {
 
   @override
   void paint(Canvas canvas,Size size) {
-    model.size = size;
+    // The band is only a viewport: [model.size] stays the player's full size.
     if (!model.sized) return;
     canvas.save();
     canvas.clipRect(Offset.zero & size,doAntiAlias:false);
@@ -1253,6 +1332,7 @@ class _PaintFlights extends CustomPainter {
       final painter=item.value.painter;
       final pad=_flightBleed(painter.inkPad);
       if (at.dx-pad>=size.width || at.dx+painter.width+pad<=0) continue;
+      if (at.dy>=size.height) continue;
       final age=model.lanes.clockOf(item)-item.start;
       if (painter._ink!=null) {
         painter.paint(canvas,at,age);
