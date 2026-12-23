@@ -258,7 +258,7 @@ class _SiteBadge extends StatelessWidget {
     '17live','acfun','baidulive','bigo','bilibili','cc','chzzk',
     'douyin','douyu','fc2live','huya','inke','iptv','jdlive',
     'kick','kilakila','kuaishou','kugoulive','liveme','looklive','missevan',
-    'niconico','pandalive','picarto','showroom','sixroom','soop','steambroadcast',
+    'niconico','pandalive','picarto','showroom','sixroom','soop','steambroadcast','stripchat',
     'tiktok','twitcasting','twitch','weibo','xiaohongshu','youtube','yy','royal',
   };
 
