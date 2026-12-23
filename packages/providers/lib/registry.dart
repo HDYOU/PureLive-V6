@@ -103,6 +103,7 @@ final class SourceRegistry {
       twit.id: TwitChat(twit,sockets),
       picarto.id: PicartoChat(picarto,sockets),
       royal.id: RoyalChat(royal,sockets),
+      stripchat.id: StripchatChat(stripchat,sockets),
     };
     if (chatIndex != null) {
       for (final site in [bili.id,dy.id,douyu.id,huya.id,ks.id,soop.id,red.id]) {

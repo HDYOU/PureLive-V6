@@ -5,12 +5,14 @@ part of 'astra_providers.dart';
 /// 平台不需要登录，房间标识是主播用户名，可带 `?uid=` 数字用户 id（来自分享
 /// 链接）；缺省时按用户名反查。线路来自多组 edge-hls CDN，每个 CDN 的 master
 /// 并发解析，同一分辨率保留每个 CDN 的线路，换线不重新解析整份清单。
-class Stripchat extends _DirectorySite with _PagedDirectory, _PagedSearch implements AreaSource {
+class Stripchat extends _DirectorySite
+    with _PagedDirectory, _PagedSearch
+    implements AreaSource, BatchStatusSource {
   Stripchat(Transport web,{String id='stripchat',String title='Strip直播',String host='virtualtaboo.live'})
     : super(web,id,title,host);
 
   @override
-  Set<Capability> get capabilities=>{...super.capabilities,Capability.categories};
+  Set<Capability> get capabilities=>{...super.capabilities,Capability.categories,Capability.chat};
 
   /// 同一套接口的镜像域名；第一个是链接、origin 与 referer 的规范域名。
   static const List<String> mirrors=['zh.virtualtaboo.live','zh.xhamsterlive.com'];
@@ -368,6 +370,47 @@ class Stripchat extends _DirectorySite with _PagedDirectory, _PagedSearch implem
     return _room(data);
   }
 
+  /// 关注列表的批量刷新：平台没有成组的开播接口，用 6 路并发问每个房间的
+  /// `/cam`，在短超时内返回已完成的部分。缺项由调用方单独重读，不会被当成
+  /// 下播；一条坏记录也不会带走整批。
+  @override
+  Future<Map<RoomId,Room>> statusBatch(List<Room> rooms) async {
+    final queue=rooms.take(24).toList();
+    final values=<RoomId,Room>{};
+    if (queue.isEmpty) return values;
+    var next=0;
+    Future<void> worker() async {
+      while (next<queue.length) {
+        final room=queue[next++];
+        final (name,uid)=_split(room.id.value);
+        try {
+          final data=await _cam(name,uid).timeout(const Duration(seconds:4));
+          if (data==null) continue;
+          final fresh=_room(data);
+          // 只回填身份完全一致的卡片：名字或 id 变了就是另一个房间。
+          if (fresh.id==room.id) values[room.id]=fresh;
+        } catch (_) {
+          // 单项失败留空，等调用方按单间重读。
+        }
+      }
+    }
+    await Future.wait([for (var i=0;i<6;i++) worker()]);
+    return values;
+  }
+
+  /// 弹幕连接需要的三样东西：WebSocket 地址、短期 token 与取 token 的域名。
+  /// token 随 config 缓存，过期由重连重新取。
+  Future<({String websocket,String token,String host})?> chatConfig() async {
+    try {
+      await _host();
+    } on Failure {
+      return null;
+    }
+    final config=_config;
+    if (config==null) return null;
+    return (websocket:config.websocket,token:config.token,host:_resolved??home);
+  }
+
   @override
   Future<StreamInfo> detail(Room room) async {
     final (name,uid)=_split(room.id.value);
@@ -430,4 +473,168 @@ final class _StripchatRoom {
   final bool live;
   final int viewers,favorited,snapshot;
   final DateTime? started;
+}
+
+/// Stripchat 弹幕：匿名 WebSocket，token 来自接口 config。
+///
+/// 协议：连接 `args.websocketUrl`（URL 不带 token）→ 首帧
+/// `{"connect":{"token":...}}` → 订阅 `newChatMessage@<模型id>` → 服务器回
+/// `subscribed`。服务端会发 `{}` 保活与 `{"ping":...}`，客户端分别回 `{}` 与
+/// `{"pong":...}`；推送是 `push.pub.data.message`。
+class StripchatChat implements BroadcastChat {
+  StripchatChat(this.site,this.socket);
+  final Stripchat site;
+  final Sockets socket;
+
+  @override
+  ChatBroadcast address(Room playback) {
+    final room=playback.chatRoom;
+    return (room:room,channel:room.value,anchor:playback.userId,occurrence:'',
+        started:playback.started,replay:false);
+  }
+
+  @override
+  Stream<ChatEvent> listen(RoomId id)=>_listen(id,null);
+
+  @override
+  Stream<ChatEvent> listenFor(ChatBroadcast broadcast)=>_listen(broadcast.room,broadcast);
+
+  Stream<ChatEvent> _listen(RoomId id,ChatBroadcast? expected) {
+    var joined=false,model=0;
+    var token='';
+    var host=site.home;
+    return _textEvents(
+      connect:(ensureSubscribed) async {
+        final (name,uid)=Stripchat._split(id.value);
+        final data=await site._cam(name,uid);
+        if (data==null) throw const Failure(Problem.unavailable,'未找到该主播');
+        if (!data.live) throw const Failure(Problem.offline,'主播已下播');
+        if (expected!=null && expected.anchor.isNotEmpty && expected.anchor!='${data.id}') {
+          throw const Failure(Problem.offline,'直播场次已变化，请刷新房间');
+        }
+        model=data.id;
+        final config=await site.chatConfig();
+        if (config==null || config.websocket.isEmpty) {
+          throw const Failure(Problem.unavailable,'该房间未开放弹幕');
+        }
+        final uri=Uri.tryParse(config.websocket);
+        if (uri==null || uri.scheme!='wss' || uri.host.isEmpty) {
+          throw const Failure(Problem.unavailable,'该房间未开放弹幕');
+        }
+        token=config.token;
+        host=config.host;
+        ensureSubscribed();
+        return socket.dial(uri,headers:{
+          'origin':'https://$host',
+          'referer':'https://$host/',
+          'user-agent':site.headers['User-Agent']!,
+        });
+      },
+      start:(wire) {
+        wire.sendText(jsonEncode({'connect':{'token':token},'id':1}));
+        wire.sendText(jsonEncode({'subscribe':{'channel':'newChatMessage@$model'},'id':2}));
+      },
+      after:const Duration(seconds:12),
+      join:(_) {
+        if (!joined) throw const Failure(Problem.transport,'弹幕订阅超时');
+      },
+      // 服务器每 30 秒左右发一次 `{}`，由 decode 回 `{}` 保活；这里只兜底
+      // 长时间完全静默的连接，避免自己发未知帧被对端断开。
+      silent:const Duration(seconds:150),
+      decode:(wire,text) sync* {
+        if (text.length>262144) return;
+        for (final raw in text.split('\n')) {
+          final line=raw.trim();
+          if (line.isEmpty) continue;
+          if (line=='{}') {
+            wire.sendText('{}');
+            continue;
+          }
+          Object? parsed;
+          try {
+            parsed=_looseJson(line);
+          } catch (_) {
+            continue;
+          }
+          final frame=_map(parsed);
+          if (frame.isEmpty) continue;
+          if (frame.containsKey('ping')) {
+            wire.sendText(jsonEncode({'pong':frame['ping']}));
+            continue;
+          }
+          if (frame.containsKey('error')) {
+            throw const Failure(Problem.unavailable,'弹幕订阅被拒绝');
+          }
+          if (frame['push']==null) {
+            // connect / subscribe 的应答；只有第一次算连接成功。
+            if (!joined && (frame['subscribed']!=null || frame['result']!=null)) {
+              joined=true;
+              yield const ChatEvent(ChatKind.connected,'已连接');
+            }
+            continue;
+          }
+          yield* _events(frame);
+        }
+      },
+    );
+  }
+
+  /// 一条推送里的可见事件；同一条 tip 会给出金额与附带文字两条。
+  Iterable<ChatEvent> _events(Json frame) sync* {
+    final data=_map(_map(_map(frame['push'])['pub'])['data']);
+    if (data.isEmpty) return;
+    final message=_map(data['message']);
+    final row=message.isNotEmpty?message:data;
+    final type=_str(row['type']);
+    if (type.isEmpty) return;
+    final user=_map(row['userData']);
+    final details=_map(row['details']);
+    final name=_firstLabel([user['username'],user['name']]);
+    final uid=_number(user['id'])>0?'${_number(user['id'])}':_str(user['id']);
+    final key=_str(row['id']);
+    final at=_time(row['createdAt']);
+    switch (type) {
+      case 'text':
+        final content=_firstLabel([_map(details['body'])['text'],details['text']]);
+        if (content.isEmpty || content.length>8192) return;
+        yield ChatEvent(ChatKind.text,content,author:name,id:key,senderId:uid,sentAt:at);
+      case 'tip'||'offlineTip'||'privateTip'||'pmPublicTip'||'pmPrivateTip'||'pmPrivateTipVr':
+        final amount=_number(details['amount'])>0?_number(details['amount']):_number(details['tokens']);
+        if (amount<=0) return;
+        final gift=GiftDetail(count:amount,unitPrice:1,currency:'代币',name:'代币');
+        yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift);
+        final words=_firstLabel([_map(details['body'])['text'],details['text']]);
+        if (words.isEmpty || words.length>8192) return;
+        yield ChatEvent(ChatKind.text,words,author:name,id:key.isEmpty?'':'$key:words',senderId:uid,sentAt:at);
+      case 'voucherGift':
+        final nested=_map([
+          details['voucher'],details['giftVoucher'],details['gift'],row['voucher'],row['gift'],
+        ].whereType<Json>().firstOrNull);
+        final label=_firstLabel([
+          details['giftName'],details['voucherName'],details['name'],
+          nested['voucherName'],nested['name'],nested['title'],'礼物',
+        ]);
+        final count=_number(details['count'])>0?_number(details['count']):_number(nested['count']);
+        final gift=GiftDetail(count:count>0?count:1,name:label,currency:'个',
+            icon:_webUrl(_firstLabel([details['giftImage'],details['iconUrl'],nested['image'],nested['iconUrl']])));
+        yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift);
+      case 'userSubscribedOnFanClub':
+        final tier=_firstLabel([details['fanClubTier'],details['tier'],user['fanClubTier']]);
+        final months=_number(details['months'])>0?_number(details['months']):1;
+        final gift=GiftDetail(count:months,name:tier.isEmpty?'粉丝团':'粉丝团 $tier',currency:'月');
+        yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift,
+            membership:true);
+      case 'newKing'||'knightAdded':
+        final tier=_firstLabel([details['tier'],details['name']]);
+        final gift=GiftDetail(count:1,name:tier.isEmpty?'骑士':'骑士 $tier');
+        yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift,
+            membership:true);
+      case 'system'||'console':
+        final content=_firstLabel([_map(details['body'])['text'],row['body']]);
+        if (content.isEmpty || content.length>8192) return;
+        yield ChatEvent(ChatKind.system,content,sentAt:at);
+      case 'clearChat':
+        yield const ChatEvent(ChatKind.deletion,'',clearRoom:true);
+    }
+  }
 }
