@@ -14,6 +14,18 @@ class Stripchat extends _DirectorySite
   @override
   Set<Capability> get capabilities=>{...super.capabilities,Capability.categories,Capability.chat};
 
+  /// config 竞速的共享 future：并发只跑一次，成功后固定用最快的主机。
+  Future<String>? _hostRace;
+
+  /// 详情与弹幕都要读 cam，同一主播 [_camTtl] 内只请求一次。
+  (_StripchatRoom,int,DateTime)? _camCache;
+  static const Duration _camTtl=Duration(seconds:30);
+
+  /// 连不上的 CDN 与冷却截止时间；共用的静态表，避免每间房都等同一批
+  /// 死域名，这类等待会直接拖慢打开房间。
+  static final Map<String,DateTime> _cdnRest={};
+  static const Duration _cdnRestFor=Duration(minutes:10);
+
   /// 同一套接口的镜像域名；第一个是链接、origin 与 referer 的规范域名。
   static const List<String> mirrors=['zh.virtualtaboo.live','zh.xhamsterlive.com'];
 
@@ -127,19 +139,41 @@ class Stripchat extends _DirectorySite
   ({Map<String,String> hosts,String websocket,String token})? _config;
 
   /// 竞速过的接口域名；第一个答出 config 的镜像被钉住，后续调用都复用它。
-  Future<String> _host() async {
+  Future<String> _host() {
     final known=_resolved;
-    if (known!=null) return known;
+    if (known!=null) return Future.value(known);
+    return _hostRace??=_raceHosts();
+  }
+
+  /// 所有镜像同时发 config 请求，第一个成功的主机胜出；全部失败才报错，
+  /// 失败后清空共享 future 以便下次重试。
+  Future<String> _raceHosts() {
+    final done=Completer<String>();
+    var pending=mirrors.length;
     Failure? last;
     for (final host in mirrors) {
-      try {
-        _config=_readConfig(await data(host,'/api/front/v3/config/initial'));
-        return _resolved=host;
-      } on Failure catch (error) {
-        last=error;
-      }
+      unawaited(() async {
+        try {
+          final config=_readConfig(await data(host,'/api/front/v3/config/initial'));
+          if (!done.isCompleted) {
+            _config=config;
+            _resolved=host;
+            done.complete(host);
+          }
+        } on Failure catch (error) {
+          last=error;
+        } catch (_) {
+          // 单个主机失败不影响其他主机。
+        } finally {
+          pending--;
+          if (pending==0 && !done.isCompleted) {
+            _hostRace=null;
+            done.completeError(last??const Failure(Problem.transport,'Stripchat 接口无响应'));
+          }
+        }
+      }());
     }
-    throw last??const Failure(Problem.transport,'Stripchat 接口无响应');
+    return done.future;
   }
 
   /// `/api/front/v3/config/initial`：CDN 域名与弹幕 WebSocket 配置。
@@ -165,6 +199,8 @@ class Stripchat extends _DirectorySite
     } on Failure {
       // 配置拿不到也要给出可尝试的 CDN，房间详情再报具体原因。
     }
+    final now=DateTime.now();
+    _cdnRest.removeWhere((_,until)=>!until.isAfter(now));
     final cdns=<String>[];
     for (final host in _config?.hosts.values??const <String>[]) {
       if (host.isNotEmpty && !cdns.contains(host)) cdns.add(host);
@@ -172,7 +208,10 @@ class Stripchat extends _DirectorySite
     for (final host in fallbackCdns) {
       if (!cdns.contains(host)) cdns.add(host);
     }
-    return cdns;
+    // 冷却中的域名排在最后：全部冷却时仍然全部尝试，只有一部分冷却时
+    // 直接跳过它们，不再为已知失败的地址等满一次超时。
+    final fresh=cdns.where((host)=>!_cdnRest.containsKey(host)).toList();
+    return fresh.isEmpty?cdns:fresh;
   }
 
   // 目录 --------------------------------------------------------------------
@@ -258,7 +297,6 @@ class Stripchat extends _DirectorySite
     }
   }
 
-  /// 房间的当前状态与播放数据；带上 ID 与昵称，供身份校验复用。
   /// 线路里的流名：旧版接口给 `cam.streamName`，新版已删除该字段，改用
   /// 数字模型 id（`/hls/<id>/master/<id>_auto.m3u8` 实测 200）。
   static String _streamOf(Json cam,int id) {
@@ -266,11 +304,16 @@ class Stripchat extends _DirectorySite
     return named.isNotEmpty?named:'$id';
   }
 
+  /// 房间的当前状态与播放数据；带上 ID 与昵称，供身份校验复用。
   Future<_StripchatRoom?> _cam(String username,int? known) async {
     if (!valid(username)) throw const Failure(Problem.malformed,'房间标识无效');
     final host=await _host();
     final uid=known??await _userId(host,username);
     if (uid==null) throw const Failure(Problem.unavailable,'未找到该主播');
+    final cached=_camCache;
+    if (cached!=null && cached.$1==uid && DateTime.now().difference(cached.$3)<_camTtl) {
+      return cached.$2;
+    }
     final root=await data(host,'/api/front/v2/models/$uid/cam',{
       'timezoneOffset':'-480','triggerRequest':'loadCam','withRecentShow':'1',
     });
@@ -287,7 +330,7 @@ class Stripchat extends _DirectorySite
     final offline=_str(user['offlineStatus']);
     final snapshot=_number(user['snapshotTimestamp'])>0
         ?_number(user['snapshotTimestamp']):_number(user['popularSnapshotTimestamp']);
-    return _StripchatRoom(
+    final room=_StripchatRoom(
       id:id,name:name,status:status,live:status=='public'||status=='groupShow',
       stream:_streamOf(cam,id),topic:topic,
       title:goal.isNotEmpty?goal:topic,
@@ -299,6 +342,8 @@ class Stripchat extends _DirectorySite
       genderGroup:_str(user['genderGroup']).toUpperCase(),
       broadcastGender:_str(user['broadcastGender']).toLowerCase(),
     );
+    _camCache=(uid,room,DateTime.now());
+    return room;
   }
 
   /// 一张主播卡片；登录、性别与开启状态都只作为列表提示。
@@ -501,16 +546,30 @@ class Stripchat extends _DirectorySite
     }
   }
 
-  /// 先按镜像域名的 Referer 取；被 CDN 拒绝时再按正式站域名重试一次，
-  /// 两者都失败才把两条原因一起报出来。
+  /// CDN 主机名（`edge-hls.<host>` 去掉前缀），用于失败冷却。
+  static String _cdnOf(Uri master)=>master.host.startsWith('edge-hls.')
+      ?master.host.substring('edge-hls.'.length):master.host;
+
+  /// 先按镜像域名的 Referer 取；只有被来源拒绝（401/403）才换正式站域名
+  /// 重试——404 与超时换请求头没有意义，只会多打一次 CDN。两者都失败时把
+  /// 原因一起报出来，并把该 CDN 放进短期冷却。
   Future<(List<_HlsChoice>,String)> _probe(Line master,String name) async {
+    final cdn=_cdnOf(master.uri);
     final first=await _attempt(master);
-    if (first.$1.isNotEmpty) return first;
-    final second=await _attempt(Line(master.uri,
+    if (first.$1.isNotEmpty) {
+      _cdnRest.remove(cdn);
+      return first;
+    }
+    final denied=first.$2.contains('401') || first.$2.contains('403');
+    final second=denied?await _attempt(Line(master.uri,
         headers:_media(name,origin:'stripchat.com'),label:master.label,
-        formatId:'hls',routeId:master.routeId,validity:master.validity));
-    if (second.$1.isNotEmpty) return second;
-    final notes=[first.$2,second.$2].where((note)=>note.isNotEmpty).toSet().join('/');
+        formatId:'hls',routeId:master.routeId,validity:master.validity)):null;
+    if (second!=null && second.$1.isNotEmpty) {
+      _cdnRest.remove(cdn);
+      return second;
+    }
+    _cdnRest[cdn]=DateTime.now().add(_cdnRestFor);
+    final notes={first.$2, if (second!=null) second.$2}.where((note)=>note.isNotEmpty).join('/');
     return (const <_HlsChoice>[],notes);
   }
 
@@ -712,6 +771,11 @@ class StripchatChat implements BroadcastChat {
     return uri!=null && uri.scheme=='https' && uri.host.isNotEmpty?uri:null;
   }
 
+  /// 粉丝团等级名，与 V5 的 tier1/2/3 对应。
+  static String _fanLabel(String tier)=>switch(tier){
+    'tier1'=>'士兵','tier2'=>'领主','tier3'=>'王子',_ => tier.isEmpty?'':'粉丝团',
+  };
+
   /// 一条推送里的可见事件；同一条 tip 会给出金额与附带文字两条。
   Iterable<ChatEvent> _events(Json frame) sync* {
     final data=_map(_map(_map(frame['push'])['pub'])['data']);
@@ -726,22 +790,28 @@ class StripchatChat implements BroadcastChat {
     final uid=_number(user['id'])>0?'${_number(user['id'])}':_str(user['id']);
     final key=_str(row['id']);
     final at=_time(row['createdAt']);
+    final level=_number(_map(user['userRanking'])['level']);
+    final fanTier=_str(details['fanClubTier']);
+    final fanMonths=_number(details['fanClubNumberMonthsOfSubscribed']);
+    final badge=_fanLabel(fanTier);
+    final fansLevel=fanMonths>0?fanMonths:(fanTier.isEmpty?null:1);
     switch (type) {
       case 'text':
         final content=_body(_bodySource(details));
         if (content.text.isEmpty || content.text.length>8192) return;
         yield ChatEvent(ChatKind.text,content.text,author:name,id:key,senderId:uid,sentAt:at,
-            emotes:content.emotes);
+            emotes:content.emotes,userLevel:level>0?level:null,badge:badge,fansLevel:fansLevel);
       case 'tip'||'offlineTip'||'privateTip'||'pmPublicTip'||'pmPrivateTip'||'pmPrivateTipVr':
         final amount=_number(details['amount'])>0?_number(details['amount']):
             _number(row['amount'])>0?_number(row['amount']):_number(details['tokens']);
         if (amount<=0) return;
         final gift=GiftDetail(count:amount,unitPrice:1,currency:'代币',name:'代币');
-        yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift);
+        yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift,
+            userLevel:level>0?level:null,badge:badge,fansLevel:fansLevel);
         final words=_body(_bodySource(details));
         if (words.text.isEmpty || words.text.length>8192) return;
         yield ChatEvent(ChatKind.text,words.text,author:name,id:key.isEmpty?'':'$key:words',senderId:uid,
-            sentAt:at,emotes:words.emotes);
+            sentAt:at,emotes:words.emotes,userLevel:level>0?level:null,badge:badge,fansLevel:fansLevel);
       case 'voucherGift':
         final nested=_map([
           details['voucher'],details['giftVoucher'],details['gift'],row['voucher'],row['gift'],
@@ -753,18 +823,19 @@ class StripchatChat implements BroadcastChat {
         final count=_number(details['count'])>0?_number(details['count']):_number(nested['count']);
         final gift=GiftDetail(count:count>0?count:1,name:label,currency:'个',
             icon:_webUrl(_firstLabel([details['giftImage'],details['iconUrl'],nested['image'],nested['iconUrl']])));
-        yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift);
+        yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift,
+            userLevel:level>0?level:null,badge:badge,fansLevel:fansLevel);
       case 'userSubscribedOnFanClub':
         final tier=_firstLabel([details['fanClubTier'],details['tier'],user['fanClubTier']]);
         final months=_number(details['months'])>0?_number(details['months']):1;
         final gift=GiftDetail(count:months,name:tier.isEmpty?'粉丝团':'粉丝团 $tier',currency:'月');
         yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift,
-            membership:true);
+            membership:true,userLevel:level>0?level:null,badge:badge,fansLevel:fansLevel);
       case 'newKing'||'knightAdded':
         final tier=_firstLabel([details['tier'],details['name']]);
         final gift=GiftDetail(count:1,name:tier.isEmpty?'骑士':'骑士 $tier');
         yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift,
-            membership:true);
+            membership:true,userLevel:level>0?level:null,badge:badge,fansLevel:fansLevel);
       case 'system'||'console':
         final content=_firstLabel([_bodySource(details),row['body']]);
         if (content.isEmpty || content.length>8192) return;
