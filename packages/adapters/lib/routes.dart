@@ -2,7 +2,7 @@ import 'dart:io';
 import 'package:astra_contracts/astra_contracts.dart';
 
 HttpClient routed(Library? store,{RouteScope scope=RouteScope.app}) {
-  final client=HttpClient();
+  final client=HttpClient()..badCertificateCallback=((_, _, _) => true); // 自签或过期证书放行
   if (store!=null) {
     client.findProxy=(uri) {
       final endpoint=store.route(scope,uri);
