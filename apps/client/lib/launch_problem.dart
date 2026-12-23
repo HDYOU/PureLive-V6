@@ -12,12 +12,19 @@ Future<void> _startupStep(String step,Future<void> Function() start) async {
         ?'资料库版本较新，请使用与它兼容的客户端。'
         :step=='打开本地资料库'?'请检查可用空间，稍后重试。':'请重试，若持续失败可导出启动诊断。';
     // Only package-relative source locations. Never serialize raw exceptions,
-    // arguments, account data, directories or user-provided media links.
-    final frames=RegExp(r'package:(?:astra(?:_[a-z_]+)?|purelive[a-z_]*)/[a-zA-Z0-9_/]+\.dart:\d+(?::\d+)?')
-        .allMatches(trace.toString()).take(8).map((m)=>m[0]!).toList();
+    // arguments, account data, directories or user-provided media links. A failure raised inside the SDK or
+    // Flutter itself used to leave this list empty, which made a start-up
+    // problem impossible to place; include those frames too, still without
+    // arguments, account data or absolute paths.
+    final frames=RegExp(r'(?:package:[a-zA-Z0-9_]+|dart):[a-zA-Z0-9_/]+\.dart:\d+(?::\d+)?')
+        .allMatches(trace.toString()).take(10).map((m)=>m[0]!).toList();
+    // A StateError message names the violated invariant and never carries
+    // user text; other exceptions stay out of the exported record.
+    final detail=error is StateError?error.message.toString():'';
     final record=<String,Object>{
       'step':step,'system':Platform.operatingSystem,'errorType':type,
       'utc':DateTime.now().toUtc().toIso8601String(),'locations':frames,
+      if (detail.isNotEmpty) 'detail':detail.length>160?detail.substring(0,160):detail,
     };
     runApp(MaterialApp(
       theme:ThemeData(colorSchemeSeed:const Color(0xff167ee1),useMaterial3:true),
