@@ -370,32 +370,50 @@ class Stripchat extends _DirectorySite
     return _room(data);
   }
 
-  /// 关注列表的批量刷新：平台没有成组的开播接口，用 6 路并发问每个房间的
-  /// `/cam`，在短超时内返回已完成的部分。缺项由调用方单独重读，不会被当成
-  /// 下播；一条坏记录也不会带走整批。
+  /// 关注列表的批量刷新：`/api/front/guests/watch-history` 一次问一批
+  /// （最多 [batchSize] 个数字 id），多批并行。答案没确认的房间留空，由调用
+  /// 方按单间重读；一批失败不会带走其他批的已确认结果。
   @override
   Future<Map<RoomId,Room>> statusBatch(List<Room> rooms) async {
-    final queue=rooms.take(24).toList();
-    final values=<RoomId,Room>{};
-    if (queue.isEmpty) return values;
-    var next=0;
-    Future<void> worker() async {
-      while (next<queue.length) {
-        final room=queue[next++];
-        final (name,uid)=_split(room.id.value);
-        try {
-          final data=await _cam(name,uid).timeout(const Duration(seconds:4));
-          if (data==null) continue;
-          final fresh=_room(data);
-          // 只回填身份完全一致的卡片：名字或 id 变了就是另一个房间。
-          if (fresh.id==room.id) values[room.id]=fresh;
-        } catch (_) {
-          // 单项失败留空，等调用方按单间重读。
-        }
-      }
+    final byId=<int,Room>{};
+    for (final room in rooms) {
+      final (_,uid)=_split(room.id.value);
+      final id=uid??int.tryParse(room.userId);
+      if (id==null || id<=0) continue;
+      byId.putIfAbsent(id,()=>room);
     }
-    await Future.wait([for (var i=0;i<6;i++) worker()]);
+    if (byId.length<2) return const {};
+    final host=await _host();
+    final ids=byId.keys.toList();
+    final values=<RoomId,Room>{};
+    await Future.wait([
+      for (var i=0;i<ids.length;i+=batchSize)
+        _confirmBatch(host,ids.sublist(i,i+batchSize>ids.length?ids.length:i+batchSize),byId,values),
+    ]);
     return values;
+  }
+
+  /// 每个批量请求最多问多少间，由平台的 watch-history 上限决定。
+  static const int batchSize=60;
+
+  Future<void> _confirmBatch(String host,List<int> ids,Map<int,Room> byId,
+      Map<RoomId,Room> out) async {
+    Json root;
+    try {
+      root=await data(host,'/api/front/guests/watch-history',{
+        for (final (index,id) in ids.indexed) 'modelsIds[$index]':'$id',
+        'keepSorting':'1','limit':'$batchSize','offset':'0',
+      });
+    } on Failure {
+      return;
+    }
+    for (final row in _rows(root['models'])) {
+      final saved=byId[_number(row['id'])];
+      if (saved==null) continue;
+      final fresh=_card(row);
+      // 只回填身份完全一致的卡片：名字或 id 变了就是另一个房间。
+      if (fresh!=null && fresh.id==saved.id) out[saved.id]=fresh;
+    }
   }
 
   /// 弹幕连接需要的三样东西：WebSocket 地址、短期 token 与取 token 的域名。
