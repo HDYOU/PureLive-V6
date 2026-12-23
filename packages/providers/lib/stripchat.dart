@@ -18,7 +18,7 @@ class Stripchat extends _DirectorySite
   Future<String>? _hostRace;
 
   /// 详情与弹幕都要读 cam，同一主播 [_camTtl] 内只请求一次。
-  (_StripchatRoom,int,DateTime)? _camCache;
+  (int,_StripchatRoom,DateTime)? _camCache;
   static const Duration _camTtl=Duration(seconds:30);
 
   /// 连不上的 CDN 与冷却截止时间；共用的静态表，避免每间房都等同一批
