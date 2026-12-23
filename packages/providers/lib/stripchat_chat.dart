@@ -32,8 +32,11 @@ class StripchatChat implements BroadcastChat {
     var host=site.home;
     return _textEvents(
       connect:(ensureSubscribed) async {
-        final (name,uid)=Stripchat._split(id.value);
-        final data=await site._cam(name,uid);
+        final (name,linked)=Stripchat._split(id.value);
+        // 弹幕要订阅 newChatMessage@<数字 id>。房间标识只有主播名时不要为此
+        // 再发一次 user-ids 反查：播放房间本身已经带着数字 id（anchor）。
+        final anchor=int.tryParse(expected?.anchor??'');
+        final data=await site._cam(name,linked??(anchor!=null && anchor>0?anchor:null));
         if (data==null) throw const Failure(Problem.unavailable,'未找到该主播');
         if (!data.live) throw const Failure(Problem.offline,'主播已下播');
         if (expected!=null && expected.anchor.isNotEmpty && expected.anchor!='${data.id}') {

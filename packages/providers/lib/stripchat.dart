@@ -14,6 +14,9 @@ class Stripchat extends _DirectorySite
   @override
   Set<Capability> get capabilities=>{...super.capabilities,Capability.categories,Capability.chat};
 
+  /// 主播名到数字 id 的记忆：分享链接不带 id 时只反查一次。
+  static final Map<String,int> _uidByName={};
+
   /// config 竞速的共享 future：并发只跑一次，成功后固定用最快的主机。
   Future<String>? _hostRace;
 
@@ -288,10 +291,15 @@ class Stripchat extends _DirectorySite
 
   /// `/api/front/users/user-ids/<username>`：只有链接没带 id 时才反查。
   Future<int?> _userId(String host,String name) async {
+    final known=_uidByName[name];
+    if (known!=null) return known;
     try {
       final root=await data(host,'/api/front/users/user-ids/$name');
       final uid=_number(root['id']);
-      return uid>0?uid:null;
+      if (uid<=0) return null;
+      if (_uidByName.length>200) _uidByName.clear();
+      _uidByName[name]=uid;
+      return uid;
     } on Failure {
       return null;
     }
