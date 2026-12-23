@@ -649,6 +649,66 @@ class StripchatChat implements BroadcastChat {
     );
   }
 
+  /// 弹幕正文：内联 `<img alt=":code:" src="...">` 变成表情图（文字里保留
+  /// 短码以便定位区间），其余 `:code:` 按短码表展开成 Unicode 表情。
+  ///
+  /// 与 V5 一致：图片与短码互不干扰，非表情的 `:word:` 原样保留。
+  static ({String text,List<ChatEmote> emotes}) _body(Object? value) {
+    final raw=value is String?value:'';
+    if (raw.isEmpty || raw.length>8192) return (text:'',emotes:const []);
+    final pieces=<(String,String?)>[];
+    var at=0;
+    for (final match in _imgTag.allMatches(raw)) {
+      if (match.start>at) pieces.add((raw.substring(at,match.start),null));
+      final tag=match[0]!;
+      final code=(_attr(tag,'alt')??_attr(tag,'title')??'').trim();
+      final picture=_https(_attr(tag,'src'));
+      pieces.add(code.isNotEmpty && picture!=null?(code,picture.toString()):('',null));
+      at=match.end;
+    }
+    if (at<raw.length) pieces.add((raw.substring(at),null));
+    final buffer=StringBuffer();
+    final emotes=<ChatEmote>[];
+    for (final (piece,picture) in pieces) {
+      final plain=_expandShortcodes(_plainText(piece));
+      final start=buffer.length;
+      buffer.write(plain);
+      if (picture!=null && plain.isNotEmpty) {
+        emotes.add(ChatEmote(start,start+plain.length,Uri.parse(picture)));
+      }
+    }
+    return (text:buffer.toString(),emotes:emotes);
+  }
+
+  static String _plainText(String raw)=>raw
+      .replaceAll(_htmlTag,'')
+      .replaceAll('&nbsp;',' ').replaceAll('&lt;','<').replaceAll('&gt;','>')
+      .replaceAll('&quot;','"').replaceAll('&#39;',"'").replaceAll('&apos;',"'")
+      .replaceAll('&amp;','&');
+
+  static String _expandShortcodes(String text) {
+    if (!text.contains(':')) return text;
+    return text.replaceAllMapped(_shortcode,(match){
+      final name=match[3]!;
+      final emoji=stripchatShortcodes[name]??stripchatShortcodes[name.toLowerCase()];
+      return emoji==null?match[0]!:'${match[1]}$emoji';
+    });
+  }
+
+  static final RegExp _shortcode=RegExp(r'(^|[^A-Za-z0-9_/])(:([A-Za-z0-9_+-]+):)');
+  static final RegExp _imgTag=RegExp(r'<img\b[^>]*>',caseSensitive:false);
+  static final RegExp _htmlTag=RegExp('<[^>]*>');
+
+  static String? _attr(String tag,String name)=>
+      RegExp('$name'+r'''\s*=\s*(["'])(.*?)\1''',caseSensitive:false,dotAll:true)
+          .firstMatch(tag)?.group(2);
+
+  static Uri? _https(String? value) {
+    if (value==null || value.isEmpty) return null;
+    final uri=Uri.tryParse(value.startsWith('//')?'https:$value':value);
+    return uri!=null && uri.scheme=='https' && uri.host.isNotEmpty?uri:null;
+  }
+
   /// 一条推送里的可见事件；同一条 tip 会给出金额与附带文字两条。
   Iterable<ChatEvent> _events(Json frame) sync* {
     final data=_map(_map(_map(frame['push'])['pub'])['data']);
@@ -665,17 +725,19 @@ class StripchatChat implements BroadcastChat {
     final at=_time(row['createdAt']);
     switch (type) {
       case 'text':
-        final content=_firstLabel([_map(details['body'])['text'],details['text']]);
-        if (content.isEmpty || content.length>8192) return;
-        yield ChatEvent(ChatKind.text,content,author:name,id:key,senderId:uid,sentAt:at);
+        final content=_body(_firstLabel([_map(details['body'])['text'],details['text']]));
+        if (content.text.isEmpty || content.text.length>8192) return;
+        yield ChatEvent(ChatKind.text,content.text,author:name,id:key,senderId:uid,sentAt:at,
+            emotes:content.emotes);
       case 'tip'||'offlineTip'||'privateTip'||'pmPublicTip'||'pmPrivateTip'||'pmPrivateTipVr':
         final amount=_number(details['amount'])>0?_number(details['amount']):_number(details['tokens']);
         if (amount<=0) return;
         final gift=GiftDetail(count:amount,unitPrice:1,currency:'代币',name:'代币');
         yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift);
-        final words=_firstLabel([_map(details['body'])['text'],details['text']]);
-        if (words.isEmpty || words.length>8192) return;
-        yield ChatEvent(ChatKind.text,words,author:name,id:key.isEmpty?'':'$key:words',senderId:uid,sentAt:at);
+        final words=_body(_firstLabel([_map(details['body'])['text'],details['text']]));
+        if (words.text.isEmpty || words.text.length>8192) return;
+        yield ChatEvent(ChatKind.text,words.text,author:name,id:key.isEmpty?'':'$key:words',senderId:uid,
+            sentAt:at,emotes:words.emotes);
       case 'voucherGift':
         final nested=_map([
           details['voucher'],details['giftVoucher'],details['gift'],row['voucher'],row['gift'],

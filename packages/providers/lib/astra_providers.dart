@@ -111,6 +111,7 @@ part 'showroom.dart';
 part 'picarto.dart';
 part 'chzzk.dart';
 part 'stripchat.dart';
+part 'stripchat_shortcodes.dart';
 part 'naver_timeline.dart';
 part 'chzzk_replay.dart';
 
