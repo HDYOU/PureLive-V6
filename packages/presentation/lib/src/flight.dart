@@ -490,7 +490,9 @@ class _FlightCanvasState extends State<_FlightCanvas>
     _expireTickets(start);
     if (!_model.sized) return;
     final budget=(1000000~/(_fps*8)).clamp(600,2000);
-    final batch=_fps>=90?3:4;
+    // Fewer admissions per frame keep a burst from competing with the room UI
+    // for one frame budget; queued tickets still enter on the next frames.
+    final batch=_fps>=90?2:3;
     var count=0;
     var blocked=0;
     for (final queue in _queues) {

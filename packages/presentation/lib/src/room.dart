@@ -642,9 +642,11 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     if (key=='danmakuBottomArea' && mounted && (_listChat || _stacked)) setState(() {});
   }
   late final _marks = SenderMarks(widget.s.library);
+  int _marksRevision = 0;
   SenderMark? _mark(ChatEvent event) => _marks.find(room.id.source,event.senderId);
   void _refreshMarks() {
     if (!mounted) return;
+    _marksRevision++;
     _marks.reload();
     if (_portraits.currentState!=null) setState(() {});
     revision.value++;
@@ -4186,6 +4188,11 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
                   )
                 : _ChatLines(
                     key:ValueKey((conversation,conversation.listEpoch,special,timed)),
+                    // Rows are reused while this stays identical: a new message
+                    // then builds only its own row instead of every visible one.
+                    rowEpoch:Object.hash(c,MediaQuery.textScalerOf(context),
+                        MediaQuery.sizeOf(context),showNames,_gifts,special,timed,
+                        _lookRevision,_marksRevision),
                     position:reading,session:conversation,lines:entries,
                     visible:_visibleMessage,
                     onViewport: !special && !_transcriptPane && !widget.s.televisionLayout &&
