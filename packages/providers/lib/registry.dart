@@ -49,7 +49,9 @@ final class SourceRegistry {
     final kick = Kick(web),picarto = Picarto(web),showroom = Showroom(web),twit = TwitCasting(web);
     final royal = Royal(web);
     final red = Xiaohongshu(forSite?.call('xiaohongshu') ?? web, visitor:visitors);
-    final stripchat = Stripchat(forSite?.call('stripchat') ?? web);
+    // Stripchat 没有登录态，不经过账号站点解析：forSite 只接受 SignInSite
+    // 里的平台，未知 id 会直接 firstWhere 抛 StateError。
+    final stripchat = Stripchat(web);
     all = List<Source>.unmodifiable([
       ReplayArchive(web,jd:jd,douyu:douyu,audioCache:audioCache,biliClient:bili.http,lossless:losslessMusic,publicVideos:visitors is GuestVideos ? visitors as GuestVideos : null),
       bili, douyu, huya,

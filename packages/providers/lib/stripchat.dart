@@ -99,7 +99,8 @@ class Stripchat extends _DirectorySite
     return null;
   }
 
-  Room _stub(String name,int? uid)=>Room(RoomId(id,uid==null||uid<=0?name:'$name?uid=$uid'),
+  /// 房间标识只放主播名：平台自己的路径就是用户名，数字 id 放在 userId。
+  Room _stub(String name,int? uid)=>Room(RoomId(id,name),
       name:name,title:title,userId:uid==null||uid<=0?'':'$uid',lookupHint:true);
 
   /// 房间标识拆成用户名与可选的数字 id。
@@ -317,7 +318,7 @@ class Stripchat extends _DirectorySite
     final section=_section(data);
     final subject=data.title.isNotEmpty?data.title:(data.topic.isNotEmpty?data.topic:data.name);
     return Room(
-      RoomId(id,'${data.name}?uid=${data.id}'),
+      RoomId(id,data.name),
       name:data.name,
       title:subject,
       userId:'${data.id}',
@@ -365,7 +366,7 @@ class Stripchat extends _DirectorySite
   @override
   Future<Room> status(Room room) async {
     final (name,uid)=_split(room.id.value);
-    final data=await _cam(name,uid);
+    final data=await _cam(name,uid??int.tryParse(room.userId));
     if (data==null) throw const Failure(Problem.unavailable,'未找到该主播');
     return _room(data);
   }
@@ -432,7 +433,7 @@ class Stripchat extends _DirectorySite
   @override
   Future<StreamInfo> detail(Room room) async {
     final (name,uid)=_split(room.id.value);
-    final data=await _cam(name,uid);
+    final data=await _cam(name,uid??int.tryParse(room.userId));
     if (data==null) throw const Failure(Problem.unavailable,'未找到该主播');
     if (!data.live) throw const Failure(Problem.offline,'主播已下播');
     if (data.status=='private') throw const Failure(Problem.login,'该主播当前为私密房间');
