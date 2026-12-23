@@ -69,11 +69,14 @@ class Stripchat extends _DirectorySite
   };
 
   /// 播放地址只带公开媒体头，不转发任何账号状态。
-  Map<String,String> _media(String name)=><String,String>{
-    'User-Agent':headers['User-Agent']!,
-    'Origin':'https://'+home,
-    'Referer':'https://'+home+'/'+name+'/',
-  };
+  Map<String,String> _media(String name,{String? origin}){
+    final site=origin??home;
+    return <String,String>{
+      'User-Agent':headers['User-Agent']!,
+      'Origin':'https://'+site,
+      'Referer':'https://'+site+'/'+name+'/',
+    };
+  }
 
   @override
   bool valid(String value)=>_name.hasMatch(value) && !_reserved.contains(value.toLowerCase());
@@ -438,14 +441,14 @@ class Stripchat extends _DirectorySite
     if (!data.live) throw const Failure(Problem.offline,'主播已下播');
     if (data.status=='private') throw const Failure(Problem.login,'该主播当前为私密房间');
     final current=_room(data);
-    if (data.stream.isEmpty) throw const Failure(Problem.unavailable,'本场没有公开线路');
+    if (data.stream.isEmpty) throw const Failure(Problem.unavailable,'本场没有公开线路（接口没有 stream 名）');
     final masters=await _masters(data);
     if (masters.isEmpty) throw const Failure(Problem.unavailable,'本场没有公开线路');
     // 每个 CDN 的 master 并发解析；一个 CDN 失败不会带走其他线路。
-    final lists=await Future.wait([
-      for (final master in masters)
-        _readRenditions(http,master,allowed:(uri)=>uri.scheme=='https' && !uri.hasPort),
+    final probes=await Future.wait([
+      for (final master in masters) _probe(master,data.name),
     ]);
+    final lists=[for (final probe in probes) probe.$1];
     final groups=<String,List<Line>>{};
     for (final (index,choices) in lists.indexed) {
       final master=masters[index];
@@ -461,12 +464,47 @@ class Stripchat extends _DirectorySite
         groups.putIfAbsent(key,()=>[]).add(line);
       }
     }
-    if (groups.isEmpty) throw const Failure(Problem.unavailable,'本场没有公开线路');
+    if (groups.isEmpty) {
+      final notes={for (final probe in probes) if (probe.$2.isNotEmpty) probe.$2}.take(3).join('，');
+      throw Failure(Problem.unavailable,notes.isEmpty?'本场没有公开线路':'本场没有公开线路（$notes）');
+    }
     final ordered=<String,List<Line>>{
       for (final key in groups.keys.toList()..sort((a,b)=>int.parse(b.substring(1)).compareTo(int.parse(a.substring(1)))))
         key:List<Line>.unmodifiable(groups[key]!),
     };
     return StreamInfo.renditions(current,ordered,ordered.keys.first,current:()=>true);
+  }
+
+  /// 只接受 CDN 自己的 https 变体地址。
+  static bool _playable(Uri uri)=>uri.scheme=='https' && !uri.hasPort;
+
+  /// 读一条 master 并按变体清单解析；返回变体与失败原因（成功时为空串）。
+  Future<(List<_HlsChoice>,String)> _attempt(Line master) async {
+    try {
+      final body=await http.read(master.uri,headers:master.headers,maxBytes:524288)
+          .timeout(const Duration(seconds:6));
+      final choices=_hlsChoices(body,master.uri,allowed:_playable);
+      return (choices,choices.isEmpty?'清单内没有可播变体':'');
+    } on Failure catch (e) {
+      return (const <_HlsChoice>[],e.httpStatus!=null?'HTTP ${e.httpStatus}':e.description);
+    } on TimeoutException {
+      return (const <_HlsChoice>[],'请求超时');
+    } on Exception catch (e) {
+      return (const <_HlsChoice>[],e.runtimeType.toString());
+    }
+  }
+
+  /// 先按镜像域名的 Referer 取；被 CDN 拒绝时再按正式站域名重试一次，
+  /// 两者都失败才把两条原因一起报出来。
+  Future<(List<_HlsChoice>,String)> _probe(Line master,String name) async {
+    final first=await _attempt(master);
+    if (first.$1.isNotEmpty) return first;
+    final second=await _attempt(Line(master.uri,
+        headers:_media(name,origin:'stripchat.com'),label:master.label,
+        formatId:'hls',routeId:master.routeId,validity:master.validity));
+    if (second.$1.isNotEmpty) return second;
+    final notes=[first.$2,second.$2].where((note)=>note.isNotEmpty).toSet().join('/');
+    return (const <_HlsChoice>[],notes);
   }
 
   /// 每个 CDN 一条 master，先配置域名，再兜底域名。
