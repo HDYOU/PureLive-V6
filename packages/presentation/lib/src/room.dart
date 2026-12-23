@@ -4074,10 +4074,23 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
         ChatStatus.active => '已连接',
         _ => '本地',
       };
+      // Everything the tool row and the composer show, and nothing a new
+      // message changes. Their widgets are reused while this holds, so an
+      // arrival rebuilds the transcript only.
+      final toolsKey = Object.hash(Theme.of(context), Localizations.localeOf(context),
+          MediaQuery.textScalerOf(context),
+          online, timed, special, highlights.length, earlier, status, _masterChat,
+          _activeTool, _pickInVideo, MediaQuery.sizeOf(context).width < 780,
+          _tr.activeListenable.value, _tr.transcriptFor(room.id.key).isNotEmpty,
+          conversation.hasBulletin(room.chatRoom), room.facts?.hasText,
+          room.facts?.scheduledFor);
+      final inputKey = Object.hash(Theme.of(context), Localizations.localeOf(context),
+          MediaQuery.textScalerOf(context),
+          room.id, remoteGeneration, _draftView, _local.enabled);
       return CustomMultiChildLayout(delegate:_DiscussionBands(),children:[
         LayoutId(id:_DiscussionBand.heading,child:SingleChildScrollView(primary:false,
           child:Column(mainAxisSize:MainAxisSize.min,children:[
-          SizedBox(
+          _PanelSlot(cacheKey:toolsKey,builder:(ctx)=>SizedBox(
             height: 50,
             child: Row(
               children: [
@@ -4144,7 +4157,7 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
                 ),
               ],
             ),
-          ),
+          )),
           if (!_masterChat && online)
             Material(color:c.surfaceContainerHighest,child:ListTile(
               dense:true,title:const AstraText('弹幕连接已关闭'),
@@ -4297,9 +4310,10 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
         if (reconnect) LayoutId(id:_DiscussionBand.retry,
           child:SingleChildScrollView(primary:false,
             child:_ChatReconnectLine(conversation,key:ValueKey(conversation.retryAt)))),
-        LayoutId(id:_DiscussionBand.input,child:SingleChildScrollView(primary:false,reverse:true,
-          child:_local.enabled ? _localField() :
-              TextButton(onPressed:_interact,child:const AstraText('本地互动已停用 · 设置')))),
+        LayoutId(id:_DiscussionBand.input,child:_PanelSlot(cacheKey:inputKey,
+          builder:(ctx)=>SingleChildScrollView(primary:false,reverse:true,
+            child:_local.enabled ? _localField() :
+                TextButton(onPressed:_interact,child:const AstraText('本地互动已停用 · 设置'))))),
       ]);
     },
   );

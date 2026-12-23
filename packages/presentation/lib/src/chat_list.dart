@@ -400,3 +400,24 @@ class _ViewportChatRowState extends State<_ViewportChatRow> {
   @override
   Widget build(BuildContext context) => SizeChangedLayoutNotifier(child: widget.child);
 }
+
+/// Reuses one band's widget while [cacheKey] holds. The builder is skipped on
+/// an identical key, so a new message rebuilds the transcript and leaves the
+/// tool row and the composer untouched.
+class _PanelSlot extends StatefulWidget {
+  const _PanelSlot({required this.cacheKey, required this.builder});
+  final Object? cacheKey;
+  final WidgetBuilder builder;
+  @override State<_PanelSlot> createState()=>_PanelSlotState();
+}
+
+class _PanelSlotState extends State<_PanelSlot> {
+  Widget? _built;
+  Object? _key;
+  @override
+  Widget build(BuildContext context) {
+    if (_built != null && _key == widget.cacheKey) return _built!;
+    _key = widget.cacheKey;
+    return _built = widget.builder(context);
+  }
+}
