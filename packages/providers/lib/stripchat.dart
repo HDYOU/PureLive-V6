@@ -449,8 +449,12 @@ class Stripchat extends _DirectorySite
     final groups=<String,List<Line>>{};
     for (final (index,choices) in lists.indexed) {
       final master=masters[index];
+      // 同一 CDN 同时给出 AV1 与 H.264 时只要 H.264：AV1 在部分安卓
+      // 解码器上只有黑屏，而 V6 的清晰度表不区分编码。
+      final hasH264=choices.any((choice)=>!choice.codec.contains('av01'));
       for (final choice in choices) {
         if (choice.audio || choice.height<=0) continue;
+        if (hasH264 && choice.codec.contains('av01')) continue;
         final key='h'+choice.height.toString();
         final line=choice.line(master,site:id,
             name:choice.resolution.isEmpty?choice.rate:choice.resolution,key:key,route:'cdn$index');
@@ -472,8 +476,10 @@ class Stripchat extends _DirectorySite
     return [
       for (final (index,cdn) in cdns.indexed)
         Line(
+          // 平台要求这三个参数，缺 psch/pkey 时 master 直接 404，
+          // 所有线路都被吞掉就会显示「本场没有公开线路」。
           Uri.https('edge-hls.$cdn','/hls/${data.stream}/master/${data.stream}_auto.m3u8',
-              {'preferredVideoCodec':'auto'}),
+              {'preferredVideoCodec':'av1','psch':'v2','pkey':'bXorqTB5ZhP5FcpX'}),
           headers:headers,label:'hls',formatId:'hls',routeId:'cdn$index',
         ),
     ];
