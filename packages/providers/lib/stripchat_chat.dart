@@ -33,16 +33,20 @@ class StripchatChat implements BroadcastChat {
     return _textEvents(
       connect:(ensureSubscribed) async {
         final (name,linked)=Stripchat._split(id.value);
-        // 弹幕要订阅 newChatMessage@<数字 id>。房间标识只有主播名时不要为此
-        // 再发一次 user-ids 反查：播放房间本身已经带着数字 id（anchor）。
+        // 订阅只需要 `newChatMessage@<数字 id>`：播放房间自带 anchor 就用它，
+        // 分享链接自带 uid 就用 uid，两者都没有才读一次 cam 反查。
+        // 在播与否、场次是否变化属于房间详情，弹幕侧不重复读 cam（V5 同样
+        // 只带 modelId 就订阅）。
         final anchor=int.tryParse(expected?.anchor??'');
-        final data=await site._cam(name,linked??(anchor!=null && anchor>0?anchor:null));
-        if (data==null) throw const Failure(Problem.unavailable,'未找到该主播');
-        if (!data.live) throw const Failure(Problem.offline,'主播已下播');
-        if (expected!=null && expected.anchor.isNotEmpty && expected.anchor!='${data.id}') {
-          throw const Failure(Problem.offline,'直播场次已变化，请刷新房间');
+        final direct=anchor!=null && anchor>0?anchor:linked;
+        if (direct!=null && direct>0) {
+          model=direct;
+        } else {
+          final data=await site._cam(name,null);
+          if (data==null) throw const Failure(Problem.unavailable,'未找到该主播');
+          if (!data.live) throw const Failure(Problem.offline,'主播已下播');
+          model=data.id;
         }
-        model=data.id;
         final config=await site.chatConfig();
         if (config==null || config.websocket.isEmpty) {
           throw const Failure(Problem.unavailable,'该房间未开放弹幕');
