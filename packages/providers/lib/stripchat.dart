@@ -259,6 +259,13 @@ class Stripchat extends _DirectorySite
   }
 
   /// 房间的当前状态与播放数据；带上 ID 与昵称，供身份校验复用。
+  /// 线路里的流名：旧版接口给 `cam.streamName`，新版已删除该字段，改用
+  /// 数字模型 id（`/hls/<id>/master/<id>_auto.m3u8` 实测 200）。
+  static String _streamOf(Json cam,int id) {
+    final named=_str(cam['streamName']);
+    return named.isNotEmpty?named:'$id';
+  }
+
   Future<_StripchatRoom?> _cam(String username,int? known) async {
     if (!valid(username)) throw const Failure(Problem.malformed,'房间标识无效');
     final host=await _host();
@@ -282,7 +289,7 @@ class Stripchat extends _DirectorySite
         ?_number(user['snapshotTimestamp']):_number(user['popularSnapshotTimestamp']);
     return _StripchatRoom(
       id:id,name:name,status:status,live:status=='public'||status=='groupShow',
-      stream:_str(cam['streamName']),topic:topic,
+      stream:_streamOf(cam,id),topic:topic,
       title:goal.isNotEmpty?goal:topic,
       introduction:introduction,notice:[goal,offline].where((part)=>part.isNotEmpty).join('\n'),
       viewers:_number(user['viewersCount']),favorited:_number(user['favoritedCount']),
@@ -441,7 +448,7 @@ class Stripchat extends _DirectorySite
     if (!data.live) throw const Failure(Problem.offline,'主播已下播');
     if (data.status=='private') throw const Failure(Problem.login,'该主播当前为私密房间');
     final current=_room(data);
-    if (data.stream.isEmpty) throw const Failure(Problem.unavailable,'本场没有公开线路（接口没有 stream 名）');
+    if (data.stream.isEmpty) throw const Failure(Problem.unavailable,'本场没有公开线路（接口没有流标识）');
     final masters=await _masters(data);
     if (masters.isEmpty) throw const Failure(Problem.unavailable,'本场没有公开线路');
     // 每个 CDN 的 master 并发解析；一个 CDN 失败不会带走其他线路。
@@ -517,7 +524,7 @@ class Stripchat extends _DirectorySite
           // 平台要求这三个参数，缺 psch/pkey 时 master 直接 404，
           // 所有线路都被吞掉就会显示「本场没有公开线路」。
           Uri.https('edge-hls.$cdn','/hls/${data.stream}/master/${data.stream}_auto.m3u8',
-              {'preferredVideoCodec':'av1','psch':'v2','pkey':'bXorqTB5ZhP5FcpX'}),
+              {'preferredVideoCodec':'h264','psch':'v2','pkey':'bXorqTB5ZhP5FcpX'}),
           headers:headers,label:'hls',formatId:'hls',routeId:'cdn$index',
         ),
     ];
