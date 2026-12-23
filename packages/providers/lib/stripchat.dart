@@ -1,0 +1,433 @@
+part of 'astra_providers.dart';
+
+/// Stripchat 适配：公开目录、搜索、房间与 HLS 线路。
+///
+/// 平台不需要登录，房间标识是主播用户名，可带 `?uid=` 数字用户 id（来自分享
+/// 链接）；缺省时按用户名反查。线路来自多组 edge-hls CDN，每个 CDN 的 master
+/// 并发解析，同一分辨率保留每个 CDN 的线路，换线不重新解析整份清单。
+class Stripchat extends _DirectorySite with _PagedDirectory, _PagedSearch implements AreaSource {
+  Stripchat(Transport web,{String id='stripchat',String title='Strip直播',String host='virtualtaboo.live'})
+    : super(web,id,title,host);
+
+  @override
+  Set<Capability> get capabilities=>{...super.capabilities,Capability.categories};
+
+  /// 同一套接口的镜像域名；第一个是链接、origin 与 referer 的规范域名。
+  static const List<String> mirrors=['zh.virtualtaboo.live','zh.xhamsterlive.com'];
+
+  /// 只在分享链接里出现的公开站域名，不参与接口竞速。
+  static const Set<String> roomHosts={'stripchat.com','www.stripchat.com','zh.stripchat.com'};
+
+  /// 站点路径里不是主播名的保留段。
+  static const Set<String> _reserved={
+    'webcam','girls','men','couples','trans','strips','search','tags','tag','favorites',
+    'following','followers','profile','settings','notifications','messages','login','signup',
+    'premium','token','tips','shop','support','help','terms','privacy','about','contact','blog',
+    'apps','api',
+  };
+
+  static final _name=RegExp(r'^[a-zA-Z0-9_-]{1,30}$');
+
+  /// 每页主播数，也是搜索与目录的步长。
+  static const int pageSize=60;
+
+  /// 配置没有给出可用 CDN 时的兜底域名，保证至少有一条线路。
+  static const List<String> fallbackCdns=[
+    'doppiocdn.org','doppiocdn.com','doppiocdn1.com','doppiocdn.media','doppiocdn.net','doppiocdn.live',
+  ];
+
+  /// 分区：显示名与平台查询参数。id 沿用平台自己的标签名，关注过的分区在
+  /// 目录刷新后仍是同一个身份。
+  static const Map<String,(String,Map<String,String>)> _areas={
+    'girls':('全部女生',{'primaryTag':'girls'}),
+    'recommended':('推荐直播',{'primaryTag':'girls','filterGroupTags':'[["recommended"]]'}),
+    'mobile':('竖屏直播',{'primaryTag':'girls','filterGroupTags':'[["mobile"]]'}),
+    'tagLanguageChinese':('中文直播',{'primaryTag':'girls','filterGroupTags':'[["tagLanguageChinese"]]'}),
+    'tagLanguageJapanese':('日本直播',{'primaryTag':'girls','filterGroupTags':'[["tagLanguageJapanese"]]'}),
+    'tagLanguageKorean':('韩国直播',{'primaryTag':'girls','filterGroupTags':'[["tagLanguageKorean"]]'}),
+    'tagLanguageRussianSpeaking':('俄语直播',{'primaryTag':'girls','filterGroupTags':'[["tagLanguageRussianSpeaking"]]'}),
+    'asmr':('ASMR',{'primaryTag':'girls','filterGroupTags':'[["asmr"]]'}),
+    'doCosplay':('COS',{'primaryTag':'girls','filterGroupTags':'[["doCosplay"]]'}),
+    'doPublicPlace':('户外',{'primaryTag':'girls','filterGroupTags':'[["doPublicPlace"]]'}),
+    'autoTagNew':('新人',{'primaryTag':'girls','filterGroupTags':'[["autoTagNew"]]'}),
+    'autoTagInteractiveToy':('互动玩具',{'primaryTag':'girls','filterGroupTags':'[["autoTagInteractiveToy"]]'}),
+    'men':('男生',{'primaryTag':'men'}),
+    'trans':('跨性别',{'primaryTag':'trans'}),
+    'couples':('情侣',{'primaryTag':'couples'}),
+  };
+
+  @override
+  Map<String,String> get headers=>{
+    'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36',
+    'Accept':'application/json, text/plain, */*',
+    'Accept-Language':'zh-CN,zh;q=0.9,en;q=0.8',
+    'Origin':'https://'+home,
+    'Referer':'https://'+home+'/',
+  };
+
+  /// 播放地址只带公开媒体头，不转发任何账号状态。
+  Map<String,String> _media(String name)=><String,String>{
+    'User-Agent':headers['User-Agent']!,
+    'Origin':'https://'+home,
+    'Referer':'https://'+home+'/'+name+'/',
+  };
+
+  @override
+  bool valid(String value)=>_name.hasMatch(value) && !_reserved.contains(value.toLowerCase());
+
+  @override
+  String? pathId(Uri uri) {
+    if (uri.userInfo.isNotEmpty) return null;
+    final host=uri.host.toLowerCase();
+    final known=[home,...mirrors,...roomHosts].any((h)=>host==h || host.endsWith('.'+h));
+    if (!known) return null;
+    final first=uri.pathSegments.where((part)=>part.isNotEmpty).firstOrNull;
+    return first==null?null:first;
+  }
+
+  @override
+  Room? recognize(String input) {
+    for (final uri in shareLinks(input.trim())) {
+      if (!const {'http','https'}.contains(uri.scheme) || uri.userInfo.isNotEmpty || uri.hasPort) continue;
+      final name=pathId(uri);
+      if (name==null || !valid(name)) continue;
+      return _stub(name,int.tryParse(uri.queryParameters['uid']??''));
+    }
+    return null;
+  }
+
+  Room _stub(String name,int? uid)=>Room(RoomId(id,uid==null||uid<=0?name:'$name?uid=$uid'),
+      name:name,title:title,userId:uid==null||uid<=0?'':'$uid',lookupHint:true);
+
+  /// 房间标识拆成用户名与可选的数字 id。
+  static (String,int?) _split(String value) {
+    final cut=value.indexOf('?');
+    final name=(cut<0?value:value.substring(0,cut)).trim();
+    if (cut<0) return (name,null);
+    Map<String,String> query;
+    try {
+      query=Uri.splitQueryString(value.substring(cut+1));
+    } on FormatException {
+      return (name,null);
+    }
+    final uid=int.tryParse(query['uid']??'');
+    return (name,uid==null||uid<=0?null:uid);
+  }
+
+  // 接口 --------------------------------------------------------------------
+
+  String? _resolved;
+  ({Map<String,String> hosts,String websocket,String token})? _config;
+
+  /// 竞速过的接口域名；第一个答出 config 的镜像被钉住，后续调用都复用它。
+  Future<String> _host() async {
+    final known=_resolved;
+    if (known!=null) return known;
+    Failure? last;
+    for (final host in mirrors) {
+      try {
+        _config=_readConfig(await data(host,'/api/front/v3/config/initial'));
+        return _resolved=host;
+      } on Failure catch (error) {
+        last=error;
+      }
+    }
+    throw last??const Failure(Problem.transport,'Stripchat 接口无响应');
+  }
+
+  /// `/api/front/v3/config/initial`：CDN 域名与弹幕 WebSocket 配置。
+  static ({Map<String,String> hosts,String websocket,String token}) _readConfig(Json root) {
+    final initial=_map(root['initial']);
+    final common=_map(initial['common']);
+    final hosts=<String,String>{};
+    final primary=_str(common['hlsStreamHost']);
+    if (primary.isNotEmpty) hosts['primary']=primary;
+    for (final entry in _map(common['hlsStreamHosts']).entries) {
+      final value=_str(entry.value);
+      if (value.isEmpty || hosts.containsValue(value)) continue;
+      hosts[entry.key]=value;
+    }
+    final socket=_map(_map(initial['client'])['websocket']);
+    return (hosts:hosts,websocket:_str(socket['url']),token:_str(socket['token']));
+  }
+
+  /// 每条线路的主机，按配置顺序；配置缺席时用兜底 CDN。
+  Future<List<String>> _cdns() async {
+    try {
+      await _host();
+    } on Failure {
+      // 配置拿不到也要给出可尝试的 CDN，房间详情再报具体原因。
+    }
+    final cdns=<String>[];
+    for (final host in _config?.hosts.values??const <String>[]) {
+      if (host.isNotEmpty && !cdns.contains(host)) cdns.add(host);
+    }
+    for (final host in fallbackCdns) {
+      if (!cdns.contains(host)) cdns.add(host);
+    }
+    return cdns;
+  }
+
+  // 目录 --------------------------------------------------------------------
+
+  @override
+  Future<Map<String,String>> categories() async=>{
+    for (final entry in _areas.entries) entry.key:entry.value.$1,
+  };
+
+  /// `/api/front/models` 的一页卡片。
+  Future<RoomSearchPage> _models(Map<String,String> query,int page) async {
+    final host=await _host();
+    final root=await data(host,'/api/front/models',{
+      ...query,'limit':'$pageSize','offset':'${(page-1)*pageSize}',
+    });
+    final rooms=<Room>[];
+    final seen=<String>{};
+    for (final row in _rows(root['models'])) {
+      final room=_card(row);
+      if (room==null || !seen.add(room.id.value)) continue;
+      rooms.add(room);
+    }
+    return (rooms:rooms,more:root['hasRecommendedModels']==true);
+  }
+
+  @override
+  Future<List<Room>> area(String area,int page) async {
+    final tab=_areas[area];
+    if (tab==null) throw const Failure(Problem.unavailable,'分区已变更，请刷新');
+    return (await _models(tab.$2,page)).rooms;
+  }
+
+  @override
+  Future<List<Room>> directory(int page)=>_directoryRooms(null,page);
+
+  @override
+  RoomQuery openDirectory({String? area}) {
+    final tab=_areas[area??'girls'];
+    if (tab==null) throw const Failure(Problem.unavailable,'分区已变更，请刷新');
+    final seen=<String>{};
+    return _numberedRooms(this,(page) async {
+      final result=await _models(tab.$2,page);
+      final fresh=[for (final room in result.rooms) if (seen.add(room.id.value)) room];
+      return (rooms:fresh,more:result.more);
+    },limit:200);
+  }
+
+  @override
+  RoomQuery openRoomSearch(String keyword) {
+    final term=keyword.trim();
+    return _numberedRooms(this,(page) async {
+      if (term.isEmpty) return _noHits;
+      final direct=recognize(term)??(valid(term)?_stub(term,null):null);
+      if (direct!=null) return page==1?(rooms:[await status(direct)],more:false):_noHits;
+      final host=await _host();
+      final root=await data(host,'/api/front/v4/models/search/suggestion',{
+        'query':term.length>50?String.fromCharCodes(term.runes.take(50)):term,
+        'primaryTag':'girls','limit':'$pageSize','offset':'${(page-1)*pageSize}',
+      });
+      final rows=root['models'];
+      if (rows!=null && rows is! List) throw const Failure(Problem.malformed,'Stripchat 搜索结果格式异常');
+      final rooms=<Room>[];
+      final seen=<String>{};
+      for (final row in _rows(rows)) {
+        final room=_card(row,search:true);
+        if (room==null || !seen.add(room.id.value)) continue;
+        rooms.add(room);
+      }
+      return (rooms:rooms,more:false);
+    },limit:20);
+  }
+
+  // 房间 --------------------------------------------------------------------
+
+  /// `/api/front/users/user-ids/<username>`：只有链接没带 id 时才反查。
+  Future<int?> _userId(String host,String name) async {
+    try {
+      final root=await data(host,'/api/front/users/user-ids/$name');
+      final uid=_number(root['id']);
+      return uid>0?uid:null;
+    } on Failure {
+      return null;
+    }
+  }
+
+  /// 房间的当前状态与播放数据；带上 ID 与昵称，供身份校验复用。
+  Future<_StripchatRoom?> _cam(String username,int? known) async {
+    if (!valid(username)) throw const Failure(Problem.malformed,'房间标识无效');
+    final host=await _host();
+    final uid=known??await _userId(host,username);
+    if (uid==null) throw const Failure(Problem.unavailable,'未找到该主播');
+    final root=await data(host,'/api/front/v2/models/$uid/cam',{
+      'timezoneOffset':'-480','triggerRequest':'loadCam','withRecentShow':'1',
+    });
+    final outer=_map(root['user']);
+    final user=outer['user'] is Json?_map(outer['user']):outer;
+    final cam=_map(root['cam']);
+    final id=_number(user['id']);
+    final name=_str(user['username']);
+    if (id!=uid || name.isEmpty) throw const Failure(Problem.malformed,'Stripchat 主播或房间不一致');
+    final status=_str(user['status']);
+    final topic=_str(cam['topic']).isNotEmpty?_str(cam['topic']):_str(user['topic']);
+    final goal=_str(_map(cam['goal'])['description']);
+    final introduction=_str(_map(cam['userFanClub'])['description']);
+    final offline=_str(user['offlineStatus']);
+    final snapshot=_number(user['snapshotTimestamp'])>0
+        ?_number(user['snapshotTimestamp']):_number(user['popularSnapshotTimestamp']);
+    return _StripchatRoom(
+      id:id,name:name,status:status,live:status=='public'||status=='groupShow',
+      stream:_str(cam['streamName']),topic:topic,
+      title:goal.isNotEmpty?goal:topic,
+      introduction:introduction,notice:[goal,offline].where((part)=>part.isNotEmpty).join('\n'),
+      viewers:_number(user['viewersCount']),favorited:_number(user['favoritedCount']),
+      snapshot:snapshot,avatar:_str(user['avatarUrl']),
+      started:_time(user['statusChangedAt']),
+      gender:_str(user['gender']).toLowerCase(),
+      genderGroup:_str(user['genderGroup']).toUpperCase(),
+      broadcastGender:_str(user['broadcastGender']).toLowerCase(),
+    );
+  }
+
+  /// 一张主播卡片；登录、性别与开启状态都只作为列表提示。
+  Room? _card(Json row,{bool search=false}) {
+    final name=_str(row['username']);
+    if (!valid(name)) return null;
+    final uid=_number(row['id']);
+    if (uid<=0) return null;
+    final status=_str(row['status']).isEmpty?'public':_str(row['status']);
+    final live=row['isLive']==true && (status=='public'||status=='groupShow');
+    final room=_StripchatRoom(
+      id:uid,name:name,status:status,live:live,stream:'',
+      topic:search?_str(row['topic']):_str(row['groupShowTopic']).isNotEmpty?_str(row['groupShowTopic']):_str(row['topic']),
+      title:'',
+      introduction:_str(row['description']),notice:'',
+      viewers:_number(row['viewersCount']),favorited:_number(row['favoritedCount']),
+      snapshot:_number(row['popularSnapshotTimestamp']),avatar:_str(row['avatarUrl']),
+      started:_time(row['statusChangedAt']??row['startTime']),
+      gender:_str(row['gender']).toLowerCase(),
+      genderGroup:_str(row['genderGroup']).toUpperCase(),
+      broadcastGender:_str(row['broadcastGender']).toLowerCase(),
+    );
+    return _room(room);
+  }
+
+  Room _room(_StripchatRoom data) {
+    final section=_section(data);
+    final subject=data.title.isNotEmpty?data.title:(data.topic.isNotEmpty?data.topic:data.name);
+    return Room(
+      RoomId(id,'${data.name}?uid=${data.id}'),
+      name:data.name,
+      title:subject,
+      userId:'${data.id}',
+      status:data.live?Broadcast.live:Broadcast.offline,
+      started:data.live?data.started:null,
+      areaId:section?.$1??'',
+      group:section?.$2??'',
+      online:data.live && data.viewers>0?data.viewers:null,
+      avatar:_webUrl(data.avatar),
+      cover:data.snapshot>0
+          ?Uri.https('img.doppiocdn.live','/thumbs/${data.snapshot}/${data.id}_webp')
+          :null,
+      facts:LiveRoomFacts(
+        channel:data.name,
+        anchorId:'${data.id}',
+        followers:data.favorited>0?data.favorited:null,
+        totalViewers:data.live && data.viewers>0?data.viewers:null,
+        introduction:_RegionalSite.bio(data.introduction),
+        notice:_RegionalSite.bio(data.notice),
+      ),
+      listingNotice:switch(data.status) {
+        'private'=>ListingNotice.password,
+        'groupShow'=>ListingNotice.paid,
+        _=>null,
+      },
+      link:Uri.https(home,'/'+data.name),
+    );
+  }
+
+  /// 主播所在分区：分组直播算情侣，其余按性别。cam 常缺 `genderGroup`，
+  /// 所以 `gender` 是兜底。
+  static (String,String)? _section(_StripchatRoom data) {
+    final group=data.genderGroup;
+    final gender=data.gender;
+    final broadcast=data.broadcastGender;
+    if (group=='T' || gender=='tranny') return ('trans','跨性别');
+    if (group=='M' || gender=='male' || gender=='males') return ('men','男生');
+    if (group=='C' || broadcast=='couple' || broadcast=='couples') return ('couples','情侣');
+    if (group=='F' || gender=='female' || gender=='females') {
+      return broadcast=='group'?('couples','情侣'):('girls','全部女生');
+    }
+    return null;
+  }
+
+  @override
+  Future<Room> status(Room room) async {
+    final (name,uid)=_split(room.id.value);
+    final data=await _cam(name,uid);
+    if (data==null) throw const Failure(Problem.unavailable,'未找到该主播');
+    return _room(data);
+  }
+
+  @override
+  Future<StreamInfo> detail(Room room) async {
+    final (name,uid)=_split(room.id.value);
+    final data=await _cam(name,uid);
+    if (data==null) throw const Failure(Problem.unavailable,'未找到该主播');
+    if (!data.live) throw const Failure(Problem.offline,'主播已下播');
+    if (data.status=='private') throw const Failure(Problem.login,'该主播当前为私密房间');
+    final current=_room(data);
+    if (data.stream.isEmpty) throw const Failure(Problem.unavailable,'本场没有公开线路');
+    final masters=await _masters(data);
+    if (masters.isEmpty) throw const Failure(Problem.unavailable,'本场没有公开线路');
+    // 每个 CDN 的 master 并发解析；一个 CDN 失败不会带走其他线路。
+    final lists=await Future.wait([
+      for (final master in masters)
+        _readRenditions(http,master,allowed:(uri)=>uri.scheme=='https' && !uri.hasPort),
+    ]);
+    final groups=<String,List<Line>>{};
+    for (final (index,choices) in lists.indexed) {
+      final master=masters[index];
+      for (final choice in choices) {
+        if (choice.audio || choice.height<=0) continue;
+        final key='h'+choice.height.toString();
+        final line=choice.line(master,site:id,
+            name:choice.resolution.isEmpty?choice.rate:choice.resolution,key:key,route:'cdn$index');
+        groups.putIfAbsent(key,()=>[]).add(line);
+      }
+    }
+    if (groups.isEmpty) throw const Failure(Problem.unavailable,'本场没有公开线路');
+    final ordered=<String,List<Line>>{
+      for (final key in groups.keys.toList()..sort((a,b)=>int.parse(b.substring(1)).compareTo(int.parse(a.substring(1)))))
+        key:List<Line>.unmodifiable(groups[key]!),
+    };
+    return StreamInfo.renditions(current,ordered,ordered.keys.first,current:()=>true);
+  }
+
+  /// 每个 CDN 一条 master，先配置域名，再兜底域名。
+  Future<List<Line>> _masters(_StripchatRoom data) async {
+    final cdns=await _cdns();
+    final headers=_media(data.name);
+    return [
+      for (final (index,cdn) in cdns.indexed)
+        Line(
+          Uri.https('edge-hls.$cdn','/hls/${data.stream}/master/${data.stream}_auto.m3u8',
+              {'preferredVideoCodec':'auto'}),
+          headers:headers,label:'hls',formatId:'hls',routeId:'cdn$index',
+        ),
+    ];
+  }
+}
+
+/// 房间接口的解析结果，卡片与详情共用。
+final class _StripchatRoom {
+  const _StripchatRoom({required this.id,required this.name,required this.status,required this.live,
+    required this.stream,required this.topic,required this.title,required this.introduction,
+    required this.notice,required this.viewers,required this.favorited,required this.snapshot,
+    required this.avatar,required this.started,required this.gender,required this.genderGroup,
+    required this.broadcastGender});
+  final int id;
+  final String name,status,stream,topic,title,introduction,notice,avatar,gender,genderGroup,broadcastGender;
+  final bool live;
+  final int viewers,favorited,snapshot;
+  final DateTime? started;
+}

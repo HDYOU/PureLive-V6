@@ -49,6 +49,7 @@ final class SourceRegistry {
     final kick = Kick(web),picarto = Picarto(web),showroom = Showroom(web),twit = TwitCasting(web);
     final royal = Royal(web);
     final red = Xiaohongshu(forSite?.call('xiaohongshu') ?? web, visitor:visitors);
+    final stripchat = Stripchat(forSite?.call('stripchat') ?? web);
     all = List<Source>.unmodifiable([
       ReplayArchive(web,jd:jd,douyu:douyu,audioCache:audioCache,biliClient:bili.http,lossless:losslessMusic,publicVideos:visitors is GuestVideos ? visitors as GuestVideos : null),
       bili, douyu, huya,
@@ -63,7 +64,7 @@ final class SourceRegistry {
       bigo, panda, fc,
       steam, jd, kugou,
       baidu, six, look,
-      seventeen, PlaylistSource(channels,defaults:channelHeaders,currentChannel:currentChannel,programmes:programmes),
+      seventeen, stripchat, PlaylistSource(channels,defaults:channelHeaders,currentChannel:currentChannel,programmes:programmes),
       const DirectSource(),
     ]);
     // Generic room chat can opt into its own HTTP handshake settings.

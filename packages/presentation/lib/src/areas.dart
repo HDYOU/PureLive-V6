@@ -289,6 +289,7 @@ class _SiteBadge extends StatelessWidget {
       'pandalive'=>(0xff45476d,'P'), 'fc2live'=>(0xffb13729,'FC2'),
       'steambroadcast'=>(0xff164775,'S'), 'jdlive'=>(0xffcc001d,'京'),
       'kugoulive'=>(0xff0077c3,'K'), 'baidulive'=>(0xff284ddd,'度'),
+      'stripchat'=>(0xffe57b25,'SC'),
       'sixroom'=>(0xffd04c33,'6'), '17live'=>(0xff252738,'17'),
       'royal'=>(0xff141e30,'R'),
       _=>(0xff4d5684,source.title.characters.take(1).toString()),

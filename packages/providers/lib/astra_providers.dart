@@ -110,6 +110,7 @@ part 'international.dart';
 part 'showroom.dart';
 part 'picarto.dart';
 part 'chzzk.dart';
+part 'stripchat.dart';
 part 'naver_timeline.dart';
 part 'chzzk_replay.dart';
 

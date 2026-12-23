@@ -185,7 +185,7 @@ const preferenceRules = <String,PreferenceRule>{
   "homeBottomBarCompact": PreferenceRule("theme", PreferenceKind.flag, false),
   "homeBottomBarOnWide": PreferenceRule("theme", PreferenceKind.flag, false),
   "homeNavigationAutoHide": PreferenceRule("theme", PreferenceKind.flag, false),
-  "hotAreasList": _OrderedIds("favorite", ["bilibili","douyu","huya","douyin","kuaishou","cc","twitch","soop","yy","acfun","picarto","twitcasting","missevan","inke","kilakila","xiaohongshu","niconico","weibo","showroom","chzzk","kick","liveme","tiktok","youtube","bigo","pandalive","fc2live","steambroadcast","jdlive","kugoulive","baidulive","sixroom","looklive","17live","iptv","royal"],knownOnly:true),
+  "hotAreasList": _OrderedIds("favorite", ["bilibili","douyu","huya","douyin","kuaishou","cc","twitch","soop","yy","acfun","picarto","twitcasting","missevan","inke","kilakila","xiaohongshu","niconico","weibo","showroom","chzzk","kick","liveme","tiktok","youtube","bigo","pandalive","fc2live","steambroadcast","jdlive","kugoulive","baidulive","sixroom","looklive","17live","iptv","royal","stripchat"],knownOnly:true),
   "iptvHotRemoved": PreferenceRule("iptv", PreferenceKind.flag, false),
   "iptvPopularPlaylist": PreferenceRule("iptv", PreferenceKind.text, "", portable: false),
   "isAutoSyncEnabled": PreferenceRule("iptv", PreferenceKind.flag, false, portable: false),

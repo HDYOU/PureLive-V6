@@ -224,6 +224,7 @@ const audienceMetrics=<String,AudienceMetrics>{
   'bigo':AudienceMetrics(ViewerSource.directory),
   'pandalive':AudienceMetrics(ViewerSource.directory,total:true),
   'fc2live':AudienceMetrics(ViewerSource.directory,total:true),
+  'stripchat':AudienceMetrics(ViewerSource.directory,total:true),
   'steambroadcast':AudienceMetrics(ViewerSource.room),
   'jdlive':AudienceMetrics(ViewerSource.room,total:true,note:'以公开页面标注为准'),
   'kugoulive':AudienceMetrics(ViewerSource.directory,heat:true,total:true),
