@@ -33,8 +33,29 @@ class _ChatSurface extends StatefulWidget {
 class _ChatSurfaceState extends State<_ChatSurface> with WidgetsBindingObserver {
   bool _onstage=false;
   ValueNotifier<int>? _listening;
+
+  // A busy room can report an arrival every frame. The first one paints at
+  // once; the rest fold into one rebuild per [_interval] so the transcript
+  // does not own the whole frame budget while the flying layer animates.
+  static const _interval=Duration(milliseconds:48);
+  final _clock=Stopwatch()..start();
+  Duration _painted=Duration.zero;
+  Timer? _pending;
   void _changed() {
-    if (mounted) setState((){});
+    if (!mounted) return;
+    final now=_clock.elapsed;
+    final since=now-_painted;
+    if (since>=_interval) {
+      _painted=now;
+      setState((){});
+      return;
+    }
+    _pending ??= Timer(_interval-since,() {
+      _pending=null;
+      if (!mounted) return;
+      _painted=_clock.elapsed;
+      setState((){});
+    });
   }
   void _sync() {
     final state=WidgetsBinding.instance.lifecycleState;
@@ -65,6 +86,8 @@ class _ChatSurfaceState extends State<_ChatSurface> with WidgetsBindingObserver 
     if (!wasVisible && _listening!=null) _changed();
   }
   @override void dispose() {
+    _pending?.cancel();
+    _pending=null;
     WidgetsBinding.instance.removeObserver(this);
     _listening?.removeListener(_changed);
     super.dispose();
