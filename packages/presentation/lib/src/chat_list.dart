@@ -155,13 +155,19 @@ class _ChatLinesState extends State<_ChatLines> with WidgetsBindingObserver {
     return at == null ? null : _indexedCount - 1 - at;
   }
 
-  /// A row keeps its own element while new messages arrive above it. Events
-  /// repeated in one transcript fall back to positional slots so keys never
-  /// collide.
-  Widget _keyed(Object? item, Widget child) => item is ChatEvent &&
-          _positionOf.containsKey(item) && !_repeated.contains(item)
-      ? KeyedSubtree(key: ObjectKey(item), child: child)
-      : child;
+  /// A row keeps its own element while new messages arrive above it, and it
+  /// paints on its own layer so a scrolling or arriving transcript never
+  /// repaints the rows that did not change. The key stays outside the
+  /// boundary so a row that moves keeps its layer instead of handing it to
+  /// whichever row lands on that slot. Events repeated in one transcript fall
+  /// back to positional slots so keys never collide.
+  Widget _rowOf(Object? item, Widget child) {
+    final isolated = RepaintBoundary(child: child);
+    return item is ChatEvent && _positionOf.containsKey(item) &&
+            !_repeated.contains(item)
+        ? KeyedSubtree(key: ObjectKey(item), child: isolated)
+        : isolated;
+  }
 
   void _report(List<ChatEvent> rows) {
     if (listEquals(rows, _reported)) return;
@@ -291,23 +297,30 @@ class _ChatLinesState extends State<_ChatLines> with WidgetsBindingObserver {
     final count=held?.length??lines.length;
     _index(held==null?lines:null);
     final list=NotificationListener<ScrollNotification>(onNotification:_scrolling,
-      child:ListView.builder(reverse:true,controller:_scroll,primary:false,
+      child:CustomScrollView(reverse:true,controller:_scroll,primary:false,
         scrollCacheExtent:held==null?const ScrollCacheExtent.pixels(0):null,
-        padding:const EdgeInsets.symmetric(vertical:7,horizontal:12),
-        findChildIndexCallback:_indexed==null?null:_childIndexOf,
-        addAutomaticKeepAlives:false,
-        itemCount:count,itemBuilder:(ctx,index) {
-          final i=count-index-1;
-          final item=held==null?lines[i]:held[i];
-          if (item==null || held!=null && !widget.visible(item)) {
-            return _keyed(item,Padding(padding:const EdgeInsets.symmetric(vertical:4),
-              child:AstraText('消息已移除',style:TextStyle(color:Theme.of(ctx).colorScheme.onSurfaceVariant))));
-          }
-          final child = widget.row(item);
-          if (widget.onViewport == null || item.kind != ChatKind.text ||
-              item.interfaceNotice || item.replayed) return _keyed(item,child);
-          return _keyed(item,_ViewportChatRow(owner: this, event: item, child: child));
-        }));
+        slivers:[SliverPadding(
+          padding:const EdgeInsets.symmetric(vertical:7,horizontal:12),
+          sliver:SliverList(delegate:SliverChildBuilderDelegate(
+            (ctx,index) {
+              final i=count-index-1;
+              final item=held==null?lines[i]:held[i];
+              if (item==null || held!=null && !widget.visible(item)) {
+                return _rowOf(item,Padding(padding:const EdgeInsets.symmetric(vertical:4),
+                  child:AstraText('消息已移除',style:TextStyle(color:Theme.of(ctx).colorScheme.onSurfaceVariant))));
+              }
+              final child = widget.row(item);
+              if (widget.onViewport == null || item.kind != ChatKind.text ||
+                  item.interfaceNotice || item.replayed) return _rowOf(item,child);
+              return _rowOf(item,_ViewportChatRow(owner: this, event: item, child: child));
+            },
+            childCount:count,
+            findChildIndexCallback:_indexed==null?null:_childIndexOf,
+            // This list isolates rows itself, inside the keyed slot.
+            addRepaintBoundaries:false,
+            addAutomaticKeepAlives:false,
+          )),
+        )]));
     return RepaintBoundary(child:Stack(fit:StackFit.expand,children:[
       NotificationListener<ScrollMetricsNotification>(
         onNotification: (_) {
