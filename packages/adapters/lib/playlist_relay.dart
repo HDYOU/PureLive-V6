@@ -79,6 +79,9 @@ final class LocalHls implements PlaylistRelay {
       'chzzk' when pair!=null => const ['akamaized.net'],
       'chzzk' when mib!=null => const ['pstatic.net','naver.com','naver.net','akamaized.net'],
       'picarto' when mib!=null || pair!=null => const ['picarto.tv'],
+      // Royal 的子清单只有约三个 2 秒分片，滚过即 400；原生解码器一旦
+      // 落后就再也追不回来（表现为 1002 native）。交给本地中继按序列预取。
+      'royal' => const ['bcvcdn.com'],
       'soop' => const ['sooplive.com','sooplive.co.kr','afreecatv.com','afreecatv.co.kr'],
       'twitch' => const ['ttvnw.net','live-video.net','twitch.tv','twitchcdn.net'],
       'youtube' => const ['googlevideo.com','youtube.com','youtube-nocookie.com'],
