@@ -51,6 +51,47 @@ Future<int?> _systemChoice(BuildContext context,bool tv,String title,List<String
     return playback && danger==null?_PlaybackChoices(title,dialog):dialog;
   });
 
+/// 多选弹窗：返回勾选的索引集合，取消返回 null。样式与 [_systemChoice] 一致。
+Future<Set<int>?> _systemMultiChoice(BuildContext context,bool tv,String title,
+    List<(String,String)> items,{String? info,Set<int> selected=const {}}) {
+  final picked={...selected};
+  return showDialog<Set<int>>(context:context,builder:(ctx) => StatefulBuilder(
+    builder:(ctx,setLocal) {
+      final dialog=Dialog(
+        backgroundColor:tv?_tvPanel:null,
+        child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:560,maxHeight:640),
+          child:Column(mainAxisSize:MainAxisSize.min,children:[
+            Flexible(child:SingleChildScrollView(padding:const EdgeInsets.all(20),
+              child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                Text(title,style:tv?_tvMenuHeading(ctx):const TextStyle(fontSize:20,fontWeight:FontWeight.bold)),
+                if (info!=null) Padding(padding:const EdgeInsets.only(top:12),
+                    child:Text(info,style:tv?_tvMenuDetail(ctx):const TextStyle())),
+                const SizedBox(height:10),
+                for (final pair in items.indexed)
+                  CheckboxListTile(
+                    dense:true,
+                    value:picked.contains(pair.$1),
+                    title:Text(pair.$2.$2),
+                    subtitle:Text(pair.$2.$1,style:const TextStyle(fontSize:11)),
+                    onChanged:(on)=>setLocal((){if(on==true){picked.add(pair.$1);}else{picked.remove(pair.$1);}}),
+                  ),
+              ]))),
+            const Divider(height:1),
+            Padding(padding:const EdgeInsets.fromLTRB(8,4,8,4),child:Row(children:[
+              TextButton(onPressed:picked.isEmpty?null:()=>setLocal(picked.clear),child:const Text('全部清除')),
+              const Spacer(),
+              TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('取消')),
+              FilledButton(
+                onPressed:()=>Navigator.pop(ctx,picked),
+                child:Text(picked.isEmpty?'保存':'保存（${picked.length}）'),
+              ),
+            ])),
+          ])));
+      return dialog;
+    },
+  ));
+}
+
 class _ProxyOptions extends StatefulWidget {
   const _ProxyOptions(this.s);
   final Services s;
@@ -78,6 +119,150 @@ class _ProxyOptionsState extends State<_ProxyOptions> {
   Services get s=>widget.s;
   bool get tv=>s.televisionLayout;
   late final routes=[for(final scope in RouteScope.values) _RouteDraft(s.library,scope)];
+
+  // ---- 站点 API / 弹幕 socket 转发代理 ----
+  // 键名与 V5 一致，站点表默认为空：没配置时请求完全原样发出。
+  static const _apiModes=[
+    ('','关闭'),
+    ('moonchan','moonchan（换主机 + proxy_host）'),
+    ('cloudflare','Cloudflare Workers（整段 URL）'),
+  ];
+  String get _apiMode {
+    final value=s.library.preference('apiProxyMode');
+    return value is String && value.isNotEmpty?value:'';
+  }
+  static const _defaultApiHost='proxy.moonchan.xyz';
+  static const _defaultCfHost='proxy.hyou.kdns.fr';
+  String get _apiHostKey => _apiMode=='cloudflare'?'apiCfProxyHost':'apiProxyHost';
+  String get _apiHostName => _apiMode=='cloudflare'?'Cloudflare 主机':'moonchan 主机';
+  String get _apiHost {
+    final value=s.library.preference(_apiHostKey);
+    if (value is String && value.trim().isNotEmpty) return value.trim();
+    return _apiMode=='cloudflare'?_defaultCfHost:_defaultApiHost;
+  }
+  int get _apiPort {
+    final value=s.library.preference('apiProxyPort');
+    final port=value is int?value:int.tryParse('${value ?? ''}');
+    return port==null || port<1 || port>65535?443:port;
+  }
+  Set<String> _siteSet(String key) {
+    final raw=s.library.preference(key);
+    if (raw is List) {
+      return {for (final item in raw) if (item is String && item.isNotEmpty) item};
+    }
+    if (raw is String) {
+      return {for (final item in raw.split(RegExp(r'[,，\s]+'))) if (item.isNotEmpty) item};
+    }
+    return const {};
+  }
+  String _sitesLabel(String key) {
+    final sites=_siteSet(key);
+    return sites.isEmpty?'未设置':sites.join('、');
+  }
+  String get _apiSummary {
+    if (_apiMode.isEmpty) return '关闭';
+    return '${_apiMode=='cloudflare'?'Cloudflare':'moonchan'} · $_apiHost:$_apiPort · ${_siteSet('apiProxySites').length} 个站点';
+  }
+  String get _socketHost {
+    final value=s.library.preference('socketCfProxyHost');
+    if (value is String && value.trim().isNotEmpty) return value.trim();
+    return _defaultCfHost;
+  }
+  String get _socketSummary {
+    final count=_siteSet('socketProxySites').length;
+    return count==0?'未选站点，不生效':'$_socketHost:$_socketPort · $count 个站点';
+  }
+  int get _socketPort {
+    final value=s.library.preference('socketCfProxyPort');
+    final port=value is int?value:int.tryParse('${value ?? ''}');
+    return port==null || port<1 || port>65535?443:port;
+  }
+  Future<void> _pickApiMode() async {
+    final modes=[for (final mode in _apiModes) mode.$2];
+    final current=_apiModes.indexWhere((mode)=>mode.$1==_apiMode);
+    final picked=await _systemChoice(context,tv,'API 转发代理',modes,
+        info:'只有「API 代理站点」里列出的平台，请求才会改走该代理；其余请求原样发出。',
+        selected:current<0?0:current);
+    if (!mounted || picked==null) return;
+    try {
+      s.library.setPreference('apiProxyMode',_apiModes[picked].$1);
+      setState((){});
+    } catch (_) {notice(context,'保存失败，请检查存储空间');}
+  }
+  Future<void> _editApiHost() async {
+    if (_apiMode.isEmpty) {notice(context,'请先选择代理方式');return;}
+    final answer=await ask(context,_apiMode=='cloudflare'?'Cloudflare 代理主机':'moonchan 代理主机',
+        '只填主机名，不含 https:// 和端口；留空恢复默认',initial:_apiHost);
+    if (answer==null || !mounted) return;
+    try {
+      s.library.setPreference(_apiHostKey,answer.trim());
+      setState((){});
+    } catch (_) {notice(context,'保存失败，请检查存储空间');}
+  }
+  Future<void> _editApiPort() async {
+    final answer=await ask(context,'API 代理端口','1 至 65535',initial:'$_apiPort');
+    final port=int.tryParse(answer?.trim() ?? '');
+    if (answer==null || !mounted) return;
+    if (port==null || port<1 || port>65535) {notice(context,'端口应为 1 至 65535');return;}
+    try {
+      s.library.setPreference('apiProxyPort',port);
+      setState((){});
+    } catch (_) {notice(context,'保存失败，请检查存储空间');}
+  }
+  /// 站点多选：列出目录里的全部站点，勾选即加入该代理的站点表。
+  Future<void> _pickSites(String key,String title) async {
+    final sites=[
+      for (final source in s.catalog.all.whereType<AreaSource>()) (source.id,source.title),
+    ]..sort((a,b)=>a.$2.compareTo(b.$2));
+    if (sites.isEmpty) {notice(context,'当前没有可配置的站点');return;}
+    final current=_siteSet(key);
+    final picked=await _systemMultiChoice(context,tv,title,
+        [for (final site in sites) (site.$1,site.$2)],
+        info:'勾选的站点走代理，未勾选的站点直连。',
+        selected:{for (final entry in sites.indexed) if (current.contains(entry.$2.$1)) entry.$1});
+    if (!mounted || picked==null) return;
+    final chosen=[for (final index in picked) sites[index].$1]..sort();
+    try {
+      s.library.setPreference(key,chosen.isEmpty?null:chosen);
+      setState((){});
+      notice(context,chosen.isEmpty?'已清空，所有站点直连':'已选 ${chosen.length} 个站点');
+    } catch (_) {notice(context,'保存失败，请检查存储空间');}
+  }
+  Future<void> _editSocketHost() async {
+    final answer=await ask(context,'弹幕 socket 代理主机',
+        'Cloudflare Workers 主机名，留空恢复默认',initial:_socketHost);
+    if (answer==null || !mounted) return;
+    try {
+      s.library.setPreference('socketCfProxyHost',answer.trim());
+      setState((){});
+    } catch (_) {notice(context,'保存失败，请检查存储空间');}
+  }
+  Future<void> _editSocketPort() async {
+    final answer=await ask(context,'弹幕 socket 代理端口','1 至 65535',initial:'$_socketPort');
+    final port=int.tryParse(answer?.trim() ?? '');
+    if (answer==null || !mounted) return;
+    if (port==null || port<1 || port>65535) {notice(context,'端口应为 1 至 65535');return;}
+    try {
+      s.library.setPreference('socketCfProxyPort',port);
+      setState((){});
+    } catch (_) {notice(context,'保存失败，请检查存储空间');}
+  }
+  List<Widget> _routeProxyLines(bool tv) => [
+    _systemLine(tv,'API 转发代理',_pickApiMode,value:_apiSummary,first:true),
+    if (_apiMode.isNotEmpty) ...[
+      _systemLine(tv,_apiHostName,_editApiHost,value:_apiHost.isEmpty?'未设置':_apiHost),
+      _systemLine(tv,'API 代理端口',_editApiPort,value:'$_apiPort'),
+      _systemLine(tv,'API 代理站点',()=>_pickSites('apiProxySites','API 代理站点'),
+          value:_sitesLabel('apiProxySites')),
+    ],
+    _systemLine(tv,'弹幕 socket 代理主机',_editSocketHost,value:_socketSummary),
+    _systemLine(tv,'弹幕 socket 代理端口',_editSocketPort,value:'$_socketPort'),
+    _systemLine(tv,'弹幕 socket 代理站点',()=>_pickSites('socketProxySites','socket 代理站点'),
+        value:_sitesLabel('socketProxySites')),
+    const Padding(padding:EdgeInsets.fromLTRB(14,6,14,12),child:Text(
+        '只影响列出的站点：API 代理改写请求地址，socket 代理把 wss 地址套到 Workers 上。'
+        '留空即完全关闭。')),
+  ];
 
   Future<void> _edit(_RouteDraft item,bool address) async {
     if (item.checking) return;
@@ -127,6 +312,7 @@ class _ProxyOptionsState extends State<_ProxyOptions> {
   }
   @override
   Widget build(BuildContext context)=>_systemPanel(context,tv,ClientWords.of(context,'网络与代理'),[
+    ..._routeProxyLines(tv),
     for(final item in routes) ...[
       _systemLine(tv,item.scope==RouteScope.app?'启用应用代理':'启用播放代理',(){
         if (item.checking) return;

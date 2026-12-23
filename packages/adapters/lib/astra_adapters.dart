@@ -1826,8 +1826,10 @@ final class WebSockets with _GuestMessaging implements Sockets, ProtocolSockets 
     if (plainUserAgent) client.userAgent=null;
     WebSocket? acquired;
     try {
+      // 弹幕 socket 转发代理：站点表默认为空，未配置时原样连接。
+      final target=socketProxyUri(settings,url);
       final dial=WebSocket.connect(
-        url.toString(),customClient:client,
+        target.toString(),customClient:client,
         protocols:protocols.isEmpty ? null : protocols,
         headers:headers,
       );
