@@ -524,7 +524,7 @@ class Stripchat extends _DirectorySite
           // 平台要求这三个参数，缺 psch/pkey 时 master 直接 404，
           // 所有线路都被吞掉就会显示「本场没有公开线路」。
           Uri.https('edge-hls.$cdn','/hls/${data.stream}/master/${data.stream}_auto.m3u8',
-              {'preferredVideoCodec':'h264','psch':'v2','pkey':'bXorqTB5ZhP5FcpX'}),
+              {'preferredVideoCodec':'av1','psch':'v2','pkey':'bXorqTB5ZhP5FcpX'}),
           headers:headers,label:'hls',formatId:'hls',routeId:'cdn$index',
         ),
     ];
@@ -570,7 +570,7 @@ class StripchatChat implements BroadcastChat {
   Stream<ChatEvent> listenFor(ChatBroadcast broadcast)=>_listen(broadcast.room,broadcast);
 
   Stream<ChatEvent> _listen(RoomId id,ChatBroadcast? expected) {
-    var joined=false,model=0;
+    var model=0;
     var token='';
     var host=site.home;
     return _textEvents(
@@ -600,13 +600,13 @@ class StripchatChat implements BroadcastChat {
           'user-agent':site.headers['User-Agent']!,
         });
       },
+      // 与 V5 一致：连接一开就发 connect 与 subscribe，不等任何应答帧。
+      // 服务器回的是 {"id":2,"subscribe":{}}，没有 `subscribed` 字段，按
+      // 应答字段判断会把正常订阅当成超时。
+      connectedOnOpen:true,
       start:(wire) {
         wire.sendText(jsonEncode({'connect':{'token':token},'id':1}));
         wire.sendText(jsonEncode({'subscribe':{'channel':'newChatMessage@$model'},'id':2}));
-      },
-      after:const Duration(seconds:12),
-      join:(_) {
-        if (!joined) throw const Failure(Problem.transport,'弹幕订阅超时');
       },
       // 服务器每 30 秒左右发一次 `{}`，由 decode 回 `{}` 保活；这里只兜底
       // 长时间完全静默的连接，避免自己发未知帧被对端断开。
@@ -632,21 +632,24 @@ class StripchatChat implements BroadcastChat {
             wire.sendText(jsonEncode({'pong':frame['ping']}));
             continue;
           }
-          if (frame.containsKey('error')) {
-            throw const Failure(Problem.unavailable,'弹幕订阅被拒绝');
-          }
           if (frame['push']==null) {
-            // connect / subscribe 的应答；只有第一次算连接成功。
-            if (!joined && (frame['subscribed']!=null || frame['result']!=null)) {
-              joined=true;
-              yield const ChatEvent(ChatKind.connected,'已连接');
-            }
+            // connect / subscribe 的应答与心跳，都不产生可见事件。
             continue;
           }
           yield* _events(frame);
         }
       },
     );
+  }
+
+  /// 正文取值：新版接口 `details.body` 就是字符串（纯文本或含 `<img>` 的
+  /// 片段），旧版给的是 `{"text": ...}`；两者都接。
+  static Object? _bodySource(Json details) {
+    final body=details['body'];
+    if (body is String) return body;
+    final nested=_str(_map(body)['text']);
+    if (nested.isNotEmpty) return nested;
+    return details['text'];
   }
 
   /// 弹幕正文：内联 `<img alt=":code:" src="...">` 变成表情图（文字里保留
@@ -725,16 +728,17 @@ class StripchatChat implements BroadcastChat {
     final at=_time(row['createdAt']);
     switch (type) {
       case 'text':
-        final content=_body(_firstLabel([_map(details['body'])['text'],details['text']]));
+        final content=_body(_bodySource(details));
         if (content.text.isEmpty || content.text.length>8192) return;
         yield ChatEvent(ChatKind.text,content.text,author:name,id:key,senderId:uid,sentAt:at,
             emotes:content.emotes);
       case 'tip'||'offlineTip'||'privateTip'||'pmPublicTip'||'pmPrivateTip'||'pmPrivateTipVr':
-        final amount=_number(details['amount'])>0?_number(details['amount']):_number(details['tokens']);
+        final amount=_number(details['amount'])>0?_number(details['amount']):
+            _number(row['amount'])>0?_number(row['amount']):_number(details['tokens']);
         if (amount<=0) return;
         final gift=GiftDetail(count:amount,unitPrice:1,currency:'代币',name:'代币');
         yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift);
-        final words=_body(_firstLabel([_map(details['body'])['text'],details['text']]));
+        final words=_body(_bodySource(details));
         if (words.text.isEmpty || words.text.length>8192) return;
         yield ChatEvent(ChatKind.text,words.text,author:name,id:key.isEmpty?'':'$key:words',senderId:uid,
             sentAt:at,emotes:words.emotes);
@@ -762,7 +766,7 @@ class StripchatChat implements BroadcastChat {
         yield ChatEvent(ChatKind.gift,gift.name,author:name,id:key,senderId:uid,sentAt:at,gift:gift,
             membership:true);
       case 'system'||'console':
-        final content=_firstLabel([_map(details['body'])['text'],row['body']]);
+        final content=_firstLabel([_bodySource(details),row['body']]);
         if (content.isEmpty || content.length>8192) return;
         yield ChatEvent(ChatKind.system,content,sentAt:at);
       case 'clearChat':
