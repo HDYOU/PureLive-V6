@@ -199,6 +199,7 @@ final class AudienceMetrics {
 
 const audienceMetrics=<String,AudienceMetrics>{
   'bilibili':AudienceMetrics(ViewerSource.directory,heat:true,total:true,note:'仅采用独立在线字段'),
+  'royal':AudienceMetrics(ViewerSource.directory,total:true,note:'列表卡片带在线人数'),
   'douyu':AudienceMetrics(ViewerSource.none,heat:true,note:'贵宾单列'),
   'huya':AudienceMetrics(ViewerSource.none,heat:true),
   'douyin':AudienceMetrics(ViewerSource.directory,total:true),

@@ -1866,7 +1866,7 @@ final class WatchObservation {
     'soop','yy','acfun','picarto','twitcasting','missevan','inke',
     'kilakila','xiaohongshu','niconico','weibo','showroom','chzzk','kick',
     'liveme','tiktok','youtube','bigo','pandalive','fc2live','steambroadcast',
-    'jdlive','kugoulive','baidulive','sixroom','looklive','17live','iptv',
+    'jdlive','kugoulive','baidulive','sixroom','looklive','17live','iptv','royal',
   };
 
   static bool supported(String site)=>_live.contains(site) || videoSites.containsKey(site) || site=='replay';

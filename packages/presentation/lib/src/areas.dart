@@ -259,7 +259,7 @@ class _SiteBadge extends StatelessWidget {
     'douyin','douyu','fc2live','huya','inke','iptv','jdlive',
     'kick','kilakila','kuaishou','kugoulive','liveme','looklive','missevan',
     'niconico','pandalive','picarto','showroom','sixroom','soop','steambroadcast',
-    'tiktok','twitcasting','twitch','weibo','xiaohongshu','youtube','yy',
+    'tiktok','twitcasting','twitch','weibo','xiaohongshu','youtube','yy','royal',
   };
 
   static AssetImage? image(String id) =>
@@ -290,6 +290,7 @@ class _SiteBadge extends StatelessWidget {
       'steambroadcast'=>(0xff164775,'S'), 'jdlive'=>(0xffcc001d,'京'),
       'kugoulive'=>(0xff0077c3,'K'), 'baidulive'=>(0xff284ddd,'度'),
       'sixroom'=>(0xffd04c33,'6'), '17live'=>(0xff252738,'17'),
+      'royal'=>(0xff141e30,'R'),
       _=>(0xff4d5684,source.title.characters.take(1).toString()),
     };
     const glyphs={

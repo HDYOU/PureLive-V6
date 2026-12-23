@@ -361,7 +361,7 @@ final class _ClassicProfile {
     'xiaohongshu':12,'niconico':13,'weibo':14,'showroom':15,'chzzk':16,
     'kick':17,'17live':18,'liveme':19,'tiktok':20,'youtube':21,'bigo':22,
     'pandalive':23,'fc2live':31,'steambroadcast':32,'jdlive':33,
-    'kugoulive':35,'baidulive':36,'sixroom':37,'looklive':38,
+    'kugoulive':35,'baidulive':36,'sixroom':37,'looklive':38,'royal':39,
   };
 
   Json _settings(Json raw) {

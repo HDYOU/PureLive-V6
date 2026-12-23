@@ -47,6 +47,7 @@ final class SourceRegistry {
     final fc = Fc2Live(web,controlSockets), steam = SteamBroadcast(web);
     final soop = Soop(forSite?.call('soop') ?? web,language:language), panda = PandaLive(web), kila = Kilakila(web);
     final kick = Kick(web),picarto = Picarto(web),showroom = Showroom(web),twit = TwitCasting(web);
+    final royal = Royal(web);
     final red = Xiaohongshu(forSite?.call('xiaohongshu') ?? web, visitor:visitors);
     all = List<Source>.unmodifiable([
       ReplayArchive(web,jd:jd,douyu:douyu,audioCache:audioCache,biliClient:bili.http,lossless:losslessMusic,publicVideos:visitors is GuestVideos ? visitors as GuestVideos : null),
@@ -54,6 +55,7 @@ final class SourceRegistry {
       dy, ks, cc,
       twitch, soop, yy, ac,
       picarto, twit, fm,
+      royal,
       Inke(web), kila, red,
       nico,
       WeiboLive(web), showroom, chzzk,
@@ -99,6 +101,7 @@ final class SourceRegistry {
       showroom.id: ShowroomChat(showroom,sockets),
       twit.id: TwitChat(twit,sockets),
       picarto.id: PicartoChat(picarto,sockets),
+      royal.id: RoyalChat(royal,sockets),
     };
     if (chatIndex != null) {
       for (final site in [bili.id,dy.id,douyu.id,huya.id,ks.id,soop.id,red.id]) {
