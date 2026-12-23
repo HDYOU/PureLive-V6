@@ -99,6 +99,70 @@ class _ChatLinesState extends State<_ChatLines> with WidgetsBindingObserver {
   bool _measuring = false;
   bool _onstage = false;
 
+  // A live transcript grows at the head of this reverse list. Without row
+  // identity every arrival re-slots all visible rows, so the whole screen is
+  // rebuilt while the flying overlay is animating. Keep one identity table
+  // per source list and let the sliver reuse the elements it already has.
+  List<ChatEvent>? _indexed;
+  int _indexedCount = 0;
+  final _positionOf = <Object, int>{};
+  final _repeated = <Object>{};
+
+  /// A held scrollback never inserts, so only the live transcript pays for
+  /// the identity table. It is rebuilt only when the source list is replaced.
+  void _index(List<ChatEvent>? rows) {
+    if (identical(rows, _indexed)) return;
+    final previous = _indexed;
+    final before = _indexedCount;
+    _indexed = rows;
+    _indexedCount = rows?.length ?? 0;
+    if (rows == null) {
+      _positionOf.clear();
+      _repeated.clear();
+      return;
+    }
+    // A transcript that only appended keeps every earlier position, so the
+    // common arrival costs one lookup instead of a full rebuild of the table.
+    // Anything else (a replacement, an eviction, a filter change) re-reads
+    // the whole list; a stale position would hand the sliver the wrong row.
+    if (previous != null && before > 0 && rows.length > before &&
+        identical(rows[0], previous[0]) &&
+        identical(rows[before - 1], previous[before - 1])) {
+      for (var i = before; i < rows.length; i++) {
+        _remember(rows[i], i);
+      }
+      return;
+    }
+    _positionOf.clear();
+    _repeated.clear();
+    for (var i = 0; i < rows.length; i++) {
+      _remember(rows[i], i);
+    }
+  }
+
+  void _remember(ChatEvent item, int at) {
+    if (_positionOf.containsKey(item)) {
+      _repeated.add(item);
+    } else {
+      _positionOf[item] = at;
+    }
+  }
+
+  int? _childIndexOf(Key key) {
+    final item = key is ObjectKey ? key.value : null;
+    if (item is! ChatEvent) return null;
+    final at = _positionOf[item];
+    return at == null ? null : _indexedCount - 1 - at;
+  }
+
+  /// A row keeps its own element while new messages arrive above it. Events
+  /// repeated in one transcript fall back to positional slots so keys never
+  /// collide.
+  Widget _keyed(Object? item, Widget child) => item is ChatEvent &&
+          _positionOf.containsKey(item) && !_repeated.contains(item)
+      ? KeyedSubtree(key: ObjectKey(item), child: child)
+      : child;
+
   void _report(List<ChatEvent> rows) {
     if (listEquals(rows, _reported)) return;
     _reported = rows;
@@ -223,22 +287,26 @@ class _ChatLinesState extends State<_ChatLines> with WidgetsBindingObserver {
       _measureViewport();
     }
     final held=_held;
-    final count=held?.length??widget.lines.length;
+    final lines=widget.lines;
+    final count=held?.length??lines.length;
+    _index(held==null?lines:null);
     final list=NotificationListener<ScrollNotification>(onNotification:_scrolling,
       child:ListView.builder(reverse:true,controller:_scroll,primary:false,
         scrollCacheExtent:held==null?const ScrollCacheExtent.pixels(0):null,
         padding:const EdgeInsets.symmetric(vertical:7,horizontal:12),
+        findChildIndexCallback:_indexed==null?null:_childIndexOf,
+        addAutomaticKeepAlives:false,
         itemCount:count,itemBuilder:(ctx,index) {
           final i=count-index-1;
-          final item=held==null?widget.lines[i]:held[i];
+          final item=held==null?lines[i]:held[i];
           if (item==null || held!=null && !widget.visible(item)) {
-            return Padding(padding:const EdgeInsets.symmetric(vertical:4),
-              child:AstraText('消息已移除',style:TextStyle(color:Theme.of(ctx).colorScheme.onSurfaceVariant)));
+            return _keyed(item,Padding(padding:const EdgeInsets.symmetric(vertical:4),
+              child:AstraText('消息已移除',style:TextStyle(color:Theme.of(ctx).colorScheme.onSurfaceVariant))));
           }
           final child = widget.row(item);
           if (widget.onViewport == null || item.kind != ChatKind.text ||
-              item.interfaceNotice || item.replayed) return child;
-          return _ViewportChatRow(owner: this, event: item, child: child);
+              item.interfaceNotice || item.replayed) return _keyed(item,child);
+          return _keyed(item,_ViewportChatRow(owner: this, event: item, child: child));
         }));
     return RepaintBoundary(child:Stack(fit:StackFit.expand,children:[
       NotificationListener<ScrollMetricsNotification>(
