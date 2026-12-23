@@ -492,15 +492,33 @@ final class Royal extends _DirectorySite
           headers: headers,
           formatId: 'hls',
           label: 'hls',
+          codec: variant.$4,
           declaredSize: (width: variant.$3, height: variant.$2),
         ),
     ];
   }
 
-  /// master 的变体，按高度降序：`(uri, height, width)`。
-  static List<(Uri, int, int)> _variants(String master, Uri source) {
+  /// `CODECS="avc1.640c28,mp4a.40.2"` → 视频编码标记，与其它站点一致用
+  /// `avc`/`hevc`/`av1`；识别不出时留空。
+  static String _codecOf(String attributes) {
+    final match = RegExp(r'CODECS="([^"]*)"').firstMatch(attributes);
+    final list = match == null ? null : match.group(1);
+    if (list == null) return '';
+    for (final raw in list.split(',')) {
+      final code = raw.trim().toLowerCase();
+      if (code.startsWith('avc1') || code.startsWith('avc3')) return 'avc';
+      if (code.startsWith('hvc1') || code.startsWith('hev1')) return 'hevc';
+      if (code.startsWith('av01')) return 'av1';
+      if (code.startsWith('vp09')) return 'vp9';
+      if (code.startsWith('vp8')) return 'vp8';
+    }
+    return '';
+  }
+
+  /// master 的变体，按高度降序：`(uri, height, width, codec)`。
+  static List<(Uri, int, int, String)> _variants(String master, Uri source) {
     if (master.isEmpty) return const [];
-    final variants = <(Uri, int, int)>[];
+    final variants = <(Uri, int, int, String)>[];
     final lines = const LineSplitter().convert(master);
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i].trim();
@@ -530,7 +548,7 @@ final class Royal extends _DirectorySite
       }
       if (resolved.scheme != 'https' || resolved.host.isEmpty) continue;
       if (variants.any((item) => item.$2 == height)) continue;
-      variants.add((resolved, height, width));
+      variants.add((resolved, height, width, _codecOf(attributes)));
     }
     variants.sort((a, b) => b.$2.compareTo(a.$2));
     return variants;
