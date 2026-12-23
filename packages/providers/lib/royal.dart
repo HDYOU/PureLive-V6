@@ -519,9 +519,16 @@ final class Royal extends _DirectorySite
       final width = int.tryParse(resolution.group(1)!);
       final height = int.tryParse(resolution.group(2)!);
       if (width == null || height == null || height <= 0) continue;
-      final uri = Uri.tryParse(next);
-      if (uri == null || uri.scheme != 'https') continue;
-      final resolved = source.resolveUri(uri);
+      // 变体行是相对路径（`public-aac/stream_X_480/chunks.m3u8`），必须先
+      // 相对 master 解析成绝对地址再判断，否则 scheme 为空会被整条丢掉，
+      // 清晰度表就只剩「自动」。
+      final Uri resolved;
+      try {
+        resolved = source.resolve(next);
+      } on FormatException {
+        continue;
+      }
+      if (resolved.scheme != 'https' || resolved.host.isEmpty) continue;
       if (variants.any((item) => item.$2 == height)) continue;
       variants.add((resolved, height, width));
     }
