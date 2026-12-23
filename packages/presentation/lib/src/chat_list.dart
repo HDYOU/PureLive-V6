@@ -78,7 +78,7 @@ class _ChatSurfaceState extends State<_ChatSurface> with WidgetsBindingObserver 
 class _ChatLines extends StatefulWidget {
   const _ChatLines({super.key,required this.position,required this.session,
     required this.lines,required this.refresh,required this.visible,required this.row,
-    this.onViewport});
+    this.rowEpoch,this.onViewport});
   final void Function(ChatSession, List<ChatEvent>)? onViewport;
   final _ChatReadingPosition? position;
   final ChatSession session;
@@ -86,6 +86,10 @@ class _ChatLines extends StatefulWidget {
   final VoidCallback refresh;
   final bool Function(ChatEvent) visible;
   final Widget Function(ChatEvent) row;
+  /// Everything a row's widget tree depends on besides the event itself
+  /// (theme, text scale, viewport, appearance and gift preferences). Rows are
+  /// reused while this stays identical, so an arrival only builds its own row.
+  final Object? rowEpoch;
   @override State<_ChatLines> createState()=>_ChatLinesState();
 }
 
@@ -161,13 +165,31 @@ class _ChatLinesState extends State<_ChatLines> with WidgetsBindingObserver {
   /// boundary so a row that moves keeps its layer instead of handing it to
   /// whichever row lands on that slot. Events repeated in one transcript fall
   /// back to positional slots so keys never collide.
-  Widget _rowOf(Object? item, Widget child) {
-    final isolated = RepaintBoundary(child: child);
-    return item is ChatEvent && _positionOf.containsKey(item) &&
+  Widget _rowOf(Object? item, Widget Function() build) {
+    if (!identical(_rowEpoch, widget.rowEpoch)) {
+      _rowEpoch = widget.rowEpoch;
+      _rowWidgets.clear();
+    }
+    if (item is ChatEvent) {
+      final hit = _rowWidgets[item];
+      if (hit != null) return hit;
+    }
+    final isolated = RepaintBoundary(child: build());
+    final row = item is ChatEvent && _positionOf.containsKey(item) &&
             !_repeated.contains(item)
         ? KeyedSubtree(key: ObjectKey(item), child: isolated)
         : isolated;
+    if (item is ChatEvent) {
+      // One transcript never holds more than a few hundred rows; clearing is
+      // cheaper than evicting one by one when the capacity is exceeded.
+      if (_rowWidgets.length >= 600) _rowWidgets.clear();
+      _rowWidgets[item] = row;
+    }
+    return row;
   }
+
+  Object? _rowEpoch;
+  final _rowWidgets = <ChatEvent, Widget>{};
 
   void _report(List<ChatEvent> rows) {
     if (listEquals(rows, _reported)) return;
@@ -306,13 +328,15 @@ class _ChatLinesState extends State<_ChatLines> with WidgetsBindingObserver {
               final i=count-index-1;
               final item=held==null?lines[i]:held[i];
               if (item==null || held!=null && !widget.visible(item)) {
-                return _rowOf(item,Padding(padding:const EdgeInsets.symmetric(vertical:4),
+                return _rowOf(item,()=>Padding(padding:const EdgeInsets.symmetric(vertical:4),
                   child:AstraText('消息已移除',style:TextStyle(color:Theme.of(ctx).colorScheme.onSurfaceVariant))));
               }
-              final child = widget.row(item);
-              if (widget.onViewport == null || item.kind != ChatKind.text ||
-                  item.interfaceNotice || item.replayed) return _rowOf(item,child);
-              return _rowOf(item,_ViewportChatRow(owner: this, event: item, child: child));
+              return _rowOf(item,() {
+                final child = widget.row(item);
+                if (widget.onViewport == null || item.kind != ChatKind.text ||
+                    item.interfaceNotice || item.replayed) return child;
+                return _ViewportChatRow(owner: this, event: item, child: child);
+              });
             },
             childCount:count,
             findChildIndexCallback:_indexed==null?null:_childIndexOf,
