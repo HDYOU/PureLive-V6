@@ -16,7 +16,9 @@ Future<void> _startupStep(String step,Future<void> Function() start) async {
     // Flutter itself used to leave this list empty, which made a start-up
     // problem impossible to place; include those frames too, still without
     // arguments, account data or absolute paths.
-    final frames=RegExp(r'(?:package:[a-zA-Z0-9_]+|dart):[a-zA-Z0-9_/]+\.dart:\d+(?::\d+)?')
+    // A release AOT frame may omit the line number, and SDK frames can use a
+    // hyphenated patch directory; either used to be dropped entirely.
+    final frames=RegExp(r'(?:package:[a-zA-Z0-9_]+|dart):[a-zA-Z0-9_./-]+\.dart(?::\d+(?::\d+)?)?')
         .allMatches(trace.toString()).take(10).map((m)=>m[0]!).toList();
     // A StateError message names the violated invariant and never carries
     // user text; other exceptions stay out of the exported record.
