@@ -17,6 +17,10 @@ abstract final class FlightLayerHost {
   static bool get supported => _supported;
   static bool get attached => _attached;
 
+  /// "ok" or the platform's reason, shown once so a failed attach does not
+  /// need a logcat session.
+  static String lastResult = '';
+
   /// A new room may find the same SurfaceView again after an earlier failure.
   static void reset() {
     _supported = true;
@@ -41,11 +45,13 @@ abstract final class FlightLayerHost {
     _attemptAt = now;
     final stamp = ++_stamp;
     try {
-      final ok = await _channel.invokeMethod<bool>('attach', <String, Object?>{
+      final result = await _channel.invokeMethod<String>('attach', <String, Object?>{
         'font': font, 'speed': speed, 'opacity': opacity, 'area': area,
         'border': border, 'stroke': stroke, 'weight': weight,
         'rows': rows, 'fps': fps,
-      }) == true;
+      });
+      lastResult = result ?? 'null';
+      final ok = lastResult == 'ok';
       if (stamp != _stamp) return _attached;
       // A missing SurfaceView is a temporary state; the caller keeps using the
       // Flutter canvas and asks again after the retry window.

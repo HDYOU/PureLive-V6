@@ -77,31 +77,36 @@ internal object FlightSurface {
         }
     }
 
-    fun attach(activity: Activity, options: Any?): Boolean {
-        if (Build.VERSION.SDK_INT < 29) return false
-        val root = activity.window?.decorView ?: return false
+    private var lastError: String? = null
+
+    /** Returns "ok" or the reason the layer could not be created, so the Dart
+     * side can show it without a logcat session. */
+    fun attach(activity: Activity, options: Any?): String {
+        if (Build.VERSION.SDK_INT < 29) return "sdk-${Build.VERSION.SDK_INT}"
+        val root = activity.window?.decorView ?: return "no-window"
         // FlutterView extends SurfaceView, so the widest SurfaceView in the tree
         // is usually the Flutter surface itself. Hanging the layer there would
         // put the danmaku back inside the surface we are trying to keep still.
         val view = findSurfaceView(root)
         if (view == null) {
             Log.w(TAG, "attach: no video SurfaceView in the window")
-            return false
+            return "no-view"
         }
         if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) {
             Log.w(TAG, "attach: view not ready ${view.width}x${view.height} attached=${view.isAttachedToWindow}")
-            return false
+            return "not-ready-${view.width}x${view.height}"
         }
         // Preferences arrive in Flutter logical pixels; this layer draws in px.
         densityScale = view.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
         configure(options)
-        if (layer != null && parent === view && width == view.width && height == view.height) return true
+        if (layer != null && parent === view && width == view.width && height == view.height) return "ok"
         val control = try { view.surfaceControl } catch (e: Throwable) {
             Log.w(TAG, "attach: no surfaceControl", e)
+            lastError = e.javaClass.simpleName
             null
-        } ?: return false
+        } ?: return "no-control"
         release()
-        return create(control, view)
+        return if (create(control, view)) "ok" else "create-${lastError ?: "failed"}"
     }
 
     fun configure(options: Any?): Boolean {
@@ -162,6 +167,7 @@ internal object FlightSurface {
         true
     } catch (e: Throwable) {
         Log.w(TAG, "create failed", e)
+        lastError = e.javaClass.simpleName + ": " + (e.message ?: "")
         release()
         false
     }

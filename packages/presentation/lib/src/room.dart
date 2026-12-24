@@ -505,15 +505,25 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
   /// the flight danmaku on a platform layer below it. Only the upright player
   /// qualifies: the portrait list and the floating window keep their own
   /// renderers and stay on the Flutter side.
-  bool _wantsNativeFlights() {
-    if (widget.s.operatingSystem != 'android') return false;
-    if (widget.s.televisionLayout || floating || _inApp || _minimized) return false;
-    if (!_front || _hidden) return false;
-    if (session.stage != Stage.playing) return false;
-    if (session.active is! DirectVideoOutput) return false;
-    if (_upright) return false;
-    return PlaybackOutput(widget.s.operatingSystem, widget.s.library).useSurface;
+  PlaybackOutput get _flightOutput =>
+      PlaybackOutput(widget.s.operatingSystem, widget.s.library);
+
+  /// Why the platform layer cannot carry the danmaku right now, or null.
+  String? _nativeBlocker() {
+    if (widget.s.operatingSystem != 'android') return '非 Android';
+    if (widget.s.televisionLayout) return '电视布局';
+    if (floating) return '悬浮窗';
+    if (_inApp) return '应用内小窗';
+    if (_minimized) return '最小化';
+    if (!_front) return '不在前台';
+    if (_hidden) return '应用已隐藏';
+    if (session.stage != Stage.playing) return '未在播放';
+    if (session.active is! DirectVideoOutput) return '播放器不是直连输出';
+    if (_upright) return '画面是竖屏';
+    return null;
   }
+
+  bool _wantsNativeFlights() => _flightOutput.useSurface && _nativeBlocker() == null;
 
   int get _nativeFlightFps {
     final automatic = widget.s.library.preference('danmakuAutoFps') != false;
@@ -524,6 +534,8 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
   }
 
   String? _nativeSignature;
+  bool _nativeReadyNoticed = false;
+  bool _nativeFailNoticed = false;
 
   /// Returns true when the platform layer took the message, so the Flutter
   /// canvas never receives it and keeps its idle frame.
@@ -536,6 +548,12 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     }
     if (!_wantsNativeFlights()) {
       if (FlightLayerHost.attached) unawaited(FlightLayerHost.detach());
+      // Only speak up when the user did ask for the SurfaceView path.
+      final blocker = _nativeBlocker();
+      if (_flightOutput.useSurface && blocker != null && !_nativeFailNoticed) {
+        _nativeFailNoticed = true;
+        notice(context, '弹幕图层未启用：$blocker');
+      }
       return false;
     }
     final text = event.text.trim();
@@ -577,7 +595,18 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
       border: border, stroke: stroke, weight: weight,
       rows: 16, fps: _nativeFlightFps,
     );
-    if (!ok) return;
+    if (!mounted) return;
+    if (!ok) {
+      if (!_nativeFailNoticed) {
+        _nativeFailNoticed = true;
+        notice(context, '弹幕图层未挂载：${FlightLayerHost.lastResult}');
+      }
+      return;
+    }
+    if (!_nativeReadyNoticed) {
+      _nativeReadyNoticed = true;
+      notice(context, '弹幕图层已接管（兼容模式）');
+    }
     // The Flutter canvas may hold a few frames from before the hand-over.
     _flight.currentState?._resetFlights();
   }
