@@ -20,6 +20,7 @@ export 'package:purelive_astra_ui/purelive_astra_ui.dart' show ClientLanguage,Cl
         LiveCaptionOverlay,TvTranslationMenuDialog;
 
 part 'src/flight.dart';
+part 'src/flight_native.dart';
 part 'src/frame_diagnostics.dart';
 part 'src/overlay_comments.dart';
 part 'src/overlay_art.dart';

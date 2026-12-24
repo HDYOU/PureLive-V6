@@ -1004,6 +1004,20 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        // Flight danmaku on its own SurfaceControl layer, so the Flutter
+        // surface can stay static while a SurfaceView carries the video.
+        MethodChannel(engine.dartExecutor.binaryMessenger, "astra/flights").apply {
+            setMethodCallHandler { call, response ->
+                when (call.method) {
+                    "attach" -> response.success(FlightSurface.attach(this@MainActivity, call.arguments))
+                    "configure" -> response.success(FlightSurface.configure(call.arguments))
+                    "feed" -> { FlightSurface.feed(call.arguments); response.success(null) }
+                    "clear" -> { FlightSurface.clear(); response.success(null) }
+                    "detach" -> { FlightSurface.detach(); response.success(null) }
+                    else -> response.notImplemented()
+                }
+            }
+        }
         intake = MethodChannel(engine.dartExecutor.binaryMessenger, "astra/intake").apply {
             SharedDocuments.attach(applicationContext, this)
             setMethodCallHandler { call, response ->
