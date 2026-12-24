@@ -523,10 +523,17 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     return configured.clamp(30, 120);
   }
 
+  String? _nativeSignature;
+
   /// Returns true when the platform layer took the message, so the Flutter
   /// canvas never receives it and keeps its idle frame.
   bool _offerNativeFlight(ChatEvent event, int? tint) {
     if (!FlightLayerHost.supported) return false;
+    // A hidden canvas keeps nothing on screen, so the layer has to stop too.
+    if (_opacity <= 0 || _area <= 0) {
+      if (FlightLayerHost.attached) unawaited(FlightLayerHost.detach());
+      return false;
+    }
     if (!_wantsNativeFlights()) {
       if (FlightLayerHost.attached) unawaited(FlightLayerHost.detach());
       return false;
@@ -537,8 +544,26 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
       unawaited(_attachNativeFlights());
       return false;
     }
+    _syncNativeOptions();
     FlightLayerHost.feed(text, tint ?? (0xff000000 | (event.color & 0xffffff)));
     return true;
+  }
+
+  /// Options change while the room stays open; push them once per change.
+  void _syncNativeOptions() {
+    final border = DanmakuLook.readMetric(widget.s.library, 'danmakuFontBorder');
+    final stroke = widget.s.library.preference('enableDanmakuStroke') == true;
+    final weight = preferenceRules['danmakuFontWeight']!
+        .normalize(widget.s.library.preference('danmakuFontWeight')) as int;
+    final signature =
+        '$font|$speed|$_opacity|$_area|$border|$stroke|$weight|$_nativeFlightFps';
+    if (signature == _nativeSignature) return;
+    _nativeSignature = signature;
+    unawaited(FlightLayerHost.configure(
+      font: font, speed: speed, opacity: _opacity, area: _area,
+      border: border, stroke: stroke, weight: weight,
+      rows: 16, fps: _nativeFlightFps,
+    ));
   }
 
   Future<void> _attachNativeFlights() async {

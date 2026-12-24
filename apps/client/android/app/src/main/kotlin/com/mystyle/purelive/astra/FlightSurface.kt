@@ -9,6 +9,7 @@ import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import android.text.TextPaint
 import android.view.Choreographer
 import android.view.Surface
@@ -29,6 +30,7 @@ import android.view.ViewGroup
  * adds only the glyphs it actually draws.
  */
 internal object FlightSurface {
+    private const val TAG = "AstraFlights"
     private const val LAYER = "astra-flight-danmaku"
     private const val MAX_ITEMS = 160
 
@@ -78,13 +80,26 @@ internal object FlightSurface {
     fun attach(activity: Activity, options: Any?): Boolean {
         if (Build.VERSION.SDK_INT < 29) return false
         val root = activity.window?.decorView ?: return false
-        val view = findSurfaceView(root) ?: return false
-        if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) return false
+        // FlutterView extends SurfaceView, so the widest SurfaceView in the tree
+        // is usually the Flutter surface itself. Hanging the layer there would
+        // put the danmaku back inside the surface we are trying to keep still.
+        val view = findSurfaceView(root)
+        if (view == null) {
+            Log.w(TAG, "attach: no video SurfaceView in the window")
+            return false
+        }
+        if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) {
+            Log.w(TAG, "attach: view not ready ${view.width}x${view.height} attached=${view.isAttachedToWindow}")
+            return false
+        }
         // Preferences arrive in Flutter logical pixels; this layer draws in px.
         densityScale = view.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
         configure(options)
         if (layer != null && parent === view && width == view.width && height == view.height) return true
-        val control = try { view.surfaceControl } catch (_: Throwable) { null } ?: return false
+        val control = try { view.surfaceControl } catch (e: Throwable) {
+            Log.w(TAG, "attach: no surfaceControl", e)
+            null
+        } ?: return false
         release()
         return create(control, view)
     }
@@ -143,8 +158,10 @@ internal object FlightSurface {
         items.clear()
         lanes.clear()
         view.addOnAttachStateChangeListener(observer)
+        Log.i(TAG, "layer created ${view.width}x${view.height} font=$fontPx speed=$speedPx")
         true
-    } catch (_: Throwable) {
+    } catch (e: Throwable) {
+        Log.w(TAG, "create failed", e)
         release()
         false
     }
@@ -309,16 +326,32 @@ internal object FlightSurface {
 
     private fun findSurfaceView(root: View?): SurfaceView? {
         if (root == null) return null
+        // TvVideoPlane is the platform view that carries the video, so its own
+        // SurfaceView is the only anchor that cannot be confused with the
+        // Flutter surface (FlutterView also extends SurfaceView).
+        var plane: SurfaceView? = null
         var best: SurfaceView? = null
         var bestArea = 0
+        var other: SurfaceView? = null
+        var otherArea = 0
+        fun usable(view: View) = view.isAttachedToWindow && view.visibility == View.VISIBLE &&
+            view.width > 0 && view.height > 0
         fun walk(view: View) {
+            if (view is TvVideoPlane) {
+                if (plane == null && usable(view.surface)) plane = view.surface
+                return
+            }
             if (view is SurfaceView) {
-                if (view.isAttachedToWindow && view.visibility == View.VISIBLE &&
-                    view.width > 0 && view.height > 0) {
+                if (usable(view)) {
                     val area = view.width * view.height
-                    if (area > bestArea) {
-                        bestArea = area
-                        best = view
+                    if (view.javaClass.name == "android.view.SurfaceView") {
+                        if (area > bestArea) {
+                            bestArea = area
+                            best = view
+                        }
+                    } else if (area > otherArea) {
+                        otherArea = area
+                        other = view
                     }
                 }
                 return
@@ -328,6 +361,9 @@ internal object FlightSurface {
             }
         }
         walk(root)
-        return best
+        val found = plane ?: best ?: other
+        if (found != null) Log.i(TAG, "anchor ${found.width}x${found.height} ${found.javaClass.name}")
+        return found
     }
+
 }
