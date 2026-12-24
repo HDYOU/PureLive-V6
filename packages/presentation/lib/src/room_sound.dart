@@ -146,6 +146,7 @@ extension _RoomLevel on _Playing {
 
 /// A drag owns a hold only while this particular bar is mounted. Resizing
 /// across the compact breakpoint can dispose it without a slider end event.
+// ignore: unused_element
 class _DesktopFader extends StatefulWidget {
   const _DesktopFader(this.room,{required super.key});
   final _Playing room;

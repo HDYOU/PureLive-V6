@@ -68,9 +68,9 @@ extension _DesktopStreamChoice on _Playing {
           ])),
       ],
       child:Material(color:onVideo?Colors.black45:Colors.transparent,
-        shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10),
+        shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(8),
           side:BorderSide(color:onVideo?Colors.white30:Colors.transparent)),
-        child:SizedBox(height:44,child:LayoutBuilder(builder:(ctx,box) {
+        child:SizedBox(height:34,child:LayoutBuilder(builder:(ctx,box) {
           if(box.maxWidth<78) return Icon(switch(_activeTool) {
             RoomAction.quality=>AstraIcons.qualityActive,
             RoomAction.lines=>AstraIcons.lineActive,
@@ -85,8 +85,8 @@ extension _DesktopStreamChoice on _Playing {
           return Padding(padding:EdgeInsets.symmetric(horizontal:compact ? 5 : 10),child:Row(children:[
             Expanded(child:Text(label+(showLine?' · '+line:''),maxLines:1,
               overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,
-              style:TextStyle(color:ink,fontSize:13,fontWeight:FontWeight.w600))),
-            Icon(Icons.expand_more,color:ink,size:17),
+              style:TextStyle(color:ink,fontSize:12,fontWeight:FontWeight.w600))),
+            Icon(Icons.expand_more,color:ink,size:15),
           ]));
         }))));
   }

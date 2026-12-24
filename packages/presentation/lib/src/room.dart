@@ -3174,9 +3174,12 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
       showChat: chat,
       onAction: menu,
     );
-    if (widget.s.desktop==null) return buttons;
-    return LayoutBuilder(builder:(ctx,box)=>box.maxWidth<796?buttons:
-      Row(children:[Expanded(child:buttons),_DesktopFader(this,key:ValueKey((room.id,remoteGeneration)))]));
+    // A wide window used to reserve 248 logical pixels to the right of this
+    // strip for the desktop fader, which pushed the quality/line/settings
+    // group that far from the window edge and left a wide empty band. The
+    // strip now ends flush with the right edge on every width; its own volume
+    // action still reaches the same level and gain controls.
+    return buttons;
   }
 
   Widget video(bool cinema) => Focus(
