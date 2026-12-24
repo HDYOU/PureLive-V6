@@ -94,8 +94,12 @@ abstract final class FlightLayerHost {
     }
   }
 
-  static void feed(String text, int tint) =>
-      _fire('feed', <String, Object?>{'text': text, 'color': tint & 0xffffff});
+  static void feed(String text, int tint, {int delayMs = 0}) =>
+      _fire('feed', <String, Object?>{
+        'text': text,
+        'color': tint & 0xffffff,
+        'delay': delayMs,
+      });
 
   static void clear() => _fire('clear');
 

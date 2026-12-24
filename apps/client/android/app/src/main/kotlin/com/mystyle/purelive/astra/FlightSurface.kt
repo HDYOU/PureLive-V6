@@ -41,6 +41,7 @@ internal object FlightSurface {
         val row: Int,
         val speed: Float,
         val color: Int,
+        val enterAt: Long,
     ) {
         var x = 0f
     }
@@ -133,7 +134,10 @@ internal object FlightSurface {
         val text = (map["text"] as? String)?.trim().orEmpty()
         if (text.isEmpty()) return
         val tint = (map["color"] as? Number)?.toInt() ?: 0xffffff
-        enqueue(text, tint)
+        // The queue can sit behind the live picture; keep the same delay the
+        // Flutter canvas would have used.
+        val delay = ((map["delay"] as? Number)?.toLong() ?: 0L).coerceIn(0L, 20000L)
+        enqueue(text, tint, delay)
     }
 
     fun clear() {
@@ -172,7 +176,7 @@ internal object FlightSurface {
         false
     }
 
-    private fun enqueue(text: String, tint: Int) {
+    private fun enqueue(text: String, tint: Int, delayMs: Long) {
         if (width <= 0 || height <= 0) return
         if (items.size >= MAX_ITEMS) return
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -188,7 +192,11 @@ internal object FlightSurface {
         val w = paint.measureText(text)
         if (w <= 0f || w > width) return
         val row = pickRow(w) ?: return
-        val item = Item(text, paint, w, row, speedPx, (tint and 0xffffff) or (alphaByte shl 24))
+        val item = Item(
+            text, paint, w, row, speedPx,
+            (tint and 0xffffff) or (alphaByte shl 24),
+            SystemClock.elapsedRealtime() + delayMs,
+        )
         item.x = width.toFloat()
         items.add(item)
         while (lanes.size <= row) lanes.add(null)
@@ -242,11 +250,13 @@ internal object FlightSurface {
             lastFrame = now
             return
         }
-        val seconds = (now - lastFrame) / 1000f
+        val previous = lastFrame
         lastFrame = now
-        if (seconds <= 0f) return
         val gone = ArrayList<Item>(4)
         for (item in items) {
+            val from = if (item.enterAt > previous) item.enterAt else previous
+            val seconds = (now - from) / 1000f
+            if (seconds <= 0f) continue
             item.x -= item.speed * seconds
             if (item.x + item.width < 0f) gone.add(item)
         }
@@ -269,8 +279,10 @@ internal object FlightSurface {
         try {
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
             val count = rowCount
+            val now = SystemClock.elapsedRealtime()
             for (item in items) {
                 if (item.row >= count) continue
+                if (now < item.enterAt) continue
                 val baseline = fontPx * 0.92f + item.row * rowHeight
                 if (baseline > height) continue
                 if (borderPx > 0f) {

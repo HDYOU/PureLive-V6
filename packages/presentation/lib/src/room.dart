@@ -539,7 +539,7 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
 
   /// Returns true when the platform layer took the message, so the Flutter
   /// canvas never receives it and keeps its idle frame.
-  bool _offerNativeFlight(ChatEvent event, int? tint) {
+  bool _offerNativeFlight(ChatEvent event, int? tint, Duration delay) {
     if (!FlightLayerHost.supported) {
       FlightLayerHost.status = '通道不可用';
       return false;
@@ -547,6 +547,7 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     // A hidden canvas keeps nothing on screen, so the layer has to stop too.
     if (_opacity <= 0 || _area <= 0) {
       if (FlightLayerHost.attached) unawaited(FlightLayerHost.detach());
+      FlightLayerHost.status = '未启用：弹幕已隐藏';
       return false;
     }
     if (!_wantsNativeFlights()) {
@@ -569,7 +570,11 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
       return false;
     }
     _syncNativeOptions();
-    FlightLayerHost.feed(text, tint ?? (0xff000000 | (event.color & 0xffffff)));
+    FlightLayerHost.feed(
+      text,
+      tint ?? (0xff000000 | (event.color & 0xffffff)),
+      delayMs: delay.inMilliseconds.clamp(0, 20000).toInt(),
+    );
     return true;
   }
 
@@ -3809,10 +3814,9 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
         event.kind==ChatKind.gift && !_gifts.fly)) return;
     final mark=_mark(event);
     final color=mark==null?null:_markColor(mark.style,Theme.of(context).colorScheme);
-    // A replayed or re-queued line keeps its timing, so only live lines move
-    // to the platform layer.
-    if (queuedFor == Duration.zero && !replay &&
-        _offerNativeFlight(event, color?.toARGB32())) return;
+    // Live lines move to the platform layer; replayed ones keep the Flutter
+    // canvas so the history window stays untouched.
+    if (!replay && _offerNativeFlight(event, color?.toARGB32(), queuedFor)) return;
     input.add(_ChatPaint(event,color,queuedFor:queuedFor));
   }
   late ChatSession conversation = _newConversation();
