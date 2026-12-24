@@ -1294,36 +1294,80 @@ class _OverlayMetrics extends StatefulWidget {
 
 class _OverlayMetricsState extends State<_OverlayMetrics> {
   final values = <String,Object>{};
-  Object read(String name) => values.putIfAbsent(name,() =>
-      preferenceRules[name]!.normalize(widget.library.preference(name)));
-  void set(String name,Object value) {
-    setState(() => values[name] = preferenceRules[name]!.normalize(value));
-    widget.commit(name,values[name]!);
+  bool _open = false;
+  Object read(String name) {
+    final rule = preferenceRules[name];
+    final raw = values.containsKey(name) ? values[name] : widget.library.preference(name);
+    return rule == null ? (raw ?? 0) : rule.normalize(raw);
   }
+  void set(String name,Object value) {
+    final rule = preferenceRules[name];
+    final next = rule == null ? value : rule.normalize(value);
+    setState(() => values[name] = next);
+    widget.commit(name,next);
+  }
+  double _low(String key)=>(preferenceRules[key]?.low ?? 0).toDouble();
+  double _high(String key) {
+    final rule = preferenceRules[key];
+    final low = (rule?.low ?? 0).toDouble();
+    final high = (rule?.high ?? low + 100).toDouble();
+    return high.isFinite && high > low ? high : low + 100;
+  }
+  /// A Slider asserts min <= value <= max. A value stored by another build, an
+  /// imported profile or an older range would throw inside layout, which the
+  /// release build only shows as a grey box, so pull it back before building.
   Widget bar(String key,String label,int steps,{String unit = '',bool decimal = false}) {
-    final rule = preferenceRules[key]!;
-    final value = (read(key) as num).toDouble();
+    final low = _low(key), high = _high(key);
+    final raw = read(key);
+    final value = (raw is num && raw.isFinite ? raw.toDouble() : low).clamp(low,high).toDouble();
     final title = value.toStringAsFixed(decimal ? 1 : 0) + unit;
     return Column(mainAxisSize:MainAxisSize.min,children:[
       ListTile(dense:true,title:Text(label),trailing:Text(title)),
-      Slider(min:rule.low!.toDouble(),max:rule.high!.toDouble(),value:value,label:title,
-        divisions:steps,onChanged:(v) => setState(() => values[key] = rule.normalize(v)),
+      Slider(min:low,max:high,value:value,label:title,divisions:steps.clamp(1,1000),
+        onChanged:(v) => setState(() => values[key] = preferenceRules[key]?.normalize(v) ?? v),
         onChangeEnd:(v) => set(key,v)),
     ]);
   }
+  Widget _hint(BuildContext context) {
+    final fps = read('danmakuFps');
+    try {
+      return _frameHint(context,widget.library,compact:false,
+        automatic:read('danmakuAutoFps') == true,configured:fps is num ? fps.toInt() : 60);
+    } catch (_) {
+      return const SizedBox.shrink();
+    }
+  }
+  /// A release build paints a failed subtree as a plain grey box with no clue,
+  /// so keep the failure here and turn it into words the panel can show.
   @override
-  Widget build(BuildContext context) => ExpansionTile(
-    title:const Text('间距、字重与性能'),children:[
-      bar('danmakuTopArea','顶部留白',600,unit:' px',decimal:true),
-      bar('danmakuBottomArea','底部留白',600,unit:' px',decimal:true),
-      bar('danmakuFontWeight','文字粗细',8),
-      bar('danmakuFontBorder','描边宽度',16,decimal:true,unit:' px'),
-      bar('danmakuMaxVisibleCount','同时显示上限',110,unit:' 条'),
-      SwitchListTile(title:const AstraText('弹幕帧率跟随界面刷新率'),value:read('danmakuAutoFps') == true,
-        subtitle:_frameHint(context,widget.library,compact:false,automatic:read('danmakuAutoFps')==true,
-          configured:read('danmakuFps') as int),
-        onChanged:(v) => set('danmakuAutoFps',v)),
-      if (read('danmakuAutoFps') == false) bar('danmakuFps','弹幕帧率上限',14,unit:' fps'),
+  Widget build(BuildContext context) {
+    try {
+      return _panel(context);
+    } catch (error) {
+      return ListTile(
+        title:const AstraText('间距、字重与性能'),
+        subtitle:Text('这一项没能加载：'+error.toString(),maxLines:4,overflow:TextOverflow.ellipsis));
+    }
+  }
+  Widget _panel(BuildContext context) => Column(
+    mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      ListTile(
+        title:const AstraText('间距、字重与性能'),
+        subtitle:const AstraText('留白、字重、描边、显示上限与帧率'),
+        trailing:Icon(_open ? Icons.expand_less : Icons.expand_more),
+        onTap:() => setState(() => _open = !_open)),
+      if (_open) ...[
+        bar('danmakuTopArea','顶部留白',600,unit:' px',decimal:true),
+        bar('danmakuBottomArea','底部留白',600,unit:' px',decimal:true),
+        bar('danmakuFontWeight','文字粗细',8),
+        bar('danmakuFontBorder','描边宽度',16,decimal:true,unit:' px'),
+        bar('danmakuMaxVisibleCount','同时显示上限',110,unit:' 条'),
+        SwitchListTile(title:const AstraText('弹幕帧率跟随界面刷新率'),
+          value:read('danmakuAutoFps') == true,
+          subtitle:_hint(context),
+          onChanged:(v) => set('danmakuAutoFps',v)),
+        if (read('danmakuAutoFps') == false) bar('danmakuFps','弹幕帧率上限',14,unit:' fps'),
+      ],
     ]);
 }
 
