@@ -121,6 +121,11 @@ internal class OverlayComments(context: Context) : View(context) {
     private var misses=0L
     private var drops=0L
     private var spentNs=0L
+    private var pruneNs=0L
+    private var advNs=0L
+    private var blitNs=0L
+    private var layoutNs=0L
+    private var layoutCount=0L
     private var reportAt=0L
     private val posting=Handler(Looper.getMainLooper())
     private val worker by lazy {
@@ -281,6 +286,16 @@ internal class OverlayComments(context: Context) : View(context) {
     private fun refresh() {
         val bottom=(baseline+rows*pitch+border).toInt().coerceIn(1, max(1,height))
         invalidate(0, 0, width, bottom)
+    }
+
+    /** Asks for the next frame under the frame budget instead of one repaint
+     * per event. A busy room posts dozens of lines a second, and letting each
+     * of them invalidate pinned the window to the refresh rate: the ceiling
+     * the cadence sampler computes was only ever applied to the timer. */
+    private fun wake() {
+        if (scheduled) return
+        scheduled=true
+        if (frameDelay<=0L) postOnAnimation(tick) else postOnAnimationDelayed(tick,frameDelay)
     }
 
     /** Reconfigures only what changed. Opacity is applied when blitting, so a
@@ -488,7 +503,7 @@ internal class OverlayComments(context: Context) : View(context) {
         } else {
             line.bitmap=bitmap
         }
-        refresh()
+        wake()
     }
 
     /** Evicts the least recently shown idle entry once the table is full. */
@@ -512,11 +527,11 @@ internal class OverlayComments(context: Context) : View(context) {
         if (data["clear"]==true) reset()
         if (!running || !isAttachedToWindow || width<1 || height<1) return
         val now=SystemClock.uptimeMillis()
-        if (prune(now)) refresh()
+        if (prune(now)) wake()
         val frame=(data["art"] as? Number)?.toLong()
         if (frame!=null) {
             // Plain mode never subscribes to pictures, so no frame is stored.
-            if (!plain && art.accept(frame,data,now)) refresh()
+            if (!plain && art.accept(frame,data,now)) wake()
             return
         }
         val remove=data["remove"] as? List<*>
@@ -528,7 +543,7 @@ internal class OverlayComments(context: Context) : View(context) {
                 }
             }
             retainArt()
-            refresh()
+            wake()
         }
         val raw=data["text"] as? String ?: return
         if (raw.isBlank() || raw.length>1024) return
@@ -539,9 +554,10 @@ internal class OverlayComments(context: Context) : View(context) {
         val color=((data["color"] as? Number)?.toInt() ?: Color.WHITE) and 0x00ffffff
         ink.style=Paint.Style.FILL
         val text=art.decorate(raw,data["slots"] as? List<*>,ink,plain)
-        val stamp=text.toString()
-        // A row carrying a picture can never share pixels with another row.
-        val key=if (stamp.indexOf('\ufffc')>=0) null else lineKey(stamp,color)
+        // Only a plain string can share pixels: a spanned row carries a
+        // picture, and the same text cannot be reissued with it.
+        val stamp=text as? String
+        val key=if (stamp==null) null else lineKey(stamp,color)
         fun add(fixed: Boolean,lower: Boolean=false) {
             if (rows<=0) return
             val range=if (lower) rows-1 downTo 0 else 0 until rows
@@ -573,7 +589,10 @@ internal class OverlayComments(context: Context) : View(context) {
             }
             val room=if (fixed) width-2*border-4*density else width*4f
             if (room<=0) return
+            val l0=System.nanoTime()
             val label=art.layout(text,ink,room) ?: return
+            layoutNs+=System.nanoTime()-l0
+            layoutCount++
             val span=label.width+2*border
             val life=if (fixed) holdMs else ((span+width)/speed).toLong()+1
             if (key!=null) {
@@ -621,7 +640,7 @@ internal class OverlayComments(context: Context) : View(context) {
         retainArt()
         // A fixed row may have queued its expiry several seconds ahead.
         // A new scrolling item must wake that sleeping canvas immediately.
-        if (lines.isNotEmpty()) refresh()
+        if (lines.isNotEmpty()) wake()
     }
 
     // Flutter does not drive this window in the background. Use the
@@ -640,13 +659,21 @@ internal class OverlayComments(context: Context) : View(context) {
         if (reportAt==0L) { reportAt=now+2000L; return }
         if (now<reportAt) return
         val count=frames.coerceAtLeast(1)
-        Log.d(TAG,"draw=${spentNs/1e6/count}ms rows=${lines.size} hit=$hits miss=$misses " +
-            "drop=$drops shared=${shared.size} pool=${pool.held/1024}KB alpha=$alphaByte")
+        val lays=layoutCount.coerceAtLeast(1)
+        Log.d(TAG,"fps=${count/2.0} draw=${spentNs/1e6/count}ms " +
+            "prune=${pruneNs/1e6/count} adv=${advNs/1e6/count} blit=${blitNs/1e6/count} " +
+            "layout=${layoutNs/1e6/lays}ms/x$layoutCount rows=${lines.size} " +
+            "hit=$hits miss=$misses drop=$drops shared=${shared.size} pool=${pool.held/1024}KB")
         frames=0
         hits=0
         misses=0
         drops=0
         spentNs=0
+        pruneNs=0
+        advNs=0
+        blitNs=0
+        layoutNs=0
+        layoutCount=0
         reportAt=now+2000L
     }
 
@@ -660,8 +687,12 @@ internal class OverlayComments(context: Context) : View(context) {
         val now=SystemClock.uptimeMillis()
         sampleCadence(now)
         prune(now)
+        val cut1=System.nanoTime()
+        pruneNs+=cut1-began
         if (lines.isEmpty()) return
         val nextFrame=art.advance(now)
+        val cut2=System.nanoTime()
+        advNs+=cut2-cut1
         var delay=if (nextFrame==Long.MAX_VALUE) Long.MAX_VALUE else max(nextFrame,frameDelay)
         brush.alpha=alphaByte
         for (line in lines) {
@@ -679,7 +710,9 @@ internal class OverlayComments(context: Context) : View(context) {
             canvas.drawBitmap(bitmap,x-border,line.row*pitch,brush)
             hits++
         }
-        spentNs+=System.nanoTime()-began
+        val cut3=System.nanoTime()
+        blitNs+=cut3-cut2
+        spentNs+=cut3-began
         frames++
         if (debugCost && (frames and 15L)==0L) {
             val text="draw=${spentNs/1e6/frames}ms hit+$hits rows=${lines.size}"
