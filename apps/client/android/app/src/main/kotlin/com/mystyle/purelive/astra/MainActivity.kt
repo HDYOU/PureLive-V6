@@ -915,6 +915,14 @@ class MainActivity : FlutterActivity() {
                             call.argument<Number>("window")?.toLong()==overlayId &&
                             call.argument<Number>("output")?.toLong()==currentOutput
                         if (!owns || view==null || view.output!=currentOutput || data==null) {
+                            // The relay outlived its window. A floating flag
+                            // left set on the Dart side also silences the room's
+                            // own flight canvas, so put the mode back rather
+                            // than only dropping this frame.
+                            val id=call.argument<Int>("id") ?: 0
+                            if (view==null && id>0 && id==activePlayback && floating===this) {
+                                sendWindow(id,"normal")
+                            }
                             result.success(null)
                         } else {
                             val font=data["typeface"] as? String

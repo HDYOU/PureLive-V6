@@ -34,10 +34,9 @@ extension _ChatSwitches on _Playing {
       _listChat=store.preference('danmakuListEnabled')==true;
       _stacked=store.preference('portraitFullscreenDanmakuLayout')=='stacked';
     });
-    if (floating) {
-      _overlayRelay?.close(reset:true);
-      _overlayRelay=_OverlayRelay.connect(this);
-    }
+    // A setting change may be the first reason the overlay can be drawn again,
+    // or the reason it must stop. Let one place decide.
+    _bindOverlay();
     if (!chat || !_gifts.fly) conversation.clearFlyingGifts();
     if (!chat) _dropPress();
     if (!_masterChat) {

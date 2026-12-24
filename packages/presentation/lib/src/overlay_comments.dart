@@ -4,7 +4,7 @@ part of '../astra_presentation.dart';
 /// TextureView. Reuse accepted room events, with a single in-flight paint and
 /// local sequence numbers for withdrawal. No second connection or chat log.
 final class _OverlayRelay {
-  _OverlayRelay._(this._room,this._window,this._send,this._settings)
+  _OverlayRelay._(this._room,this._window,this._send,this._settings,this._retired)
       : _owner=_room.session.active,_roomId=_room.room.id {
     _art=_OverlayArt(_poolFor(_room.widget.s.covers),_send,
         ()=>_active && _window.overlayVisible(_room) && _room.session.stage==Stage.playing &&
@@ -12,7 +12,8 @@ final class _OverlayRelay {
     _events=_room.input.stream.listen(_receive);
   }
 
-  static _OverlayRelay? connect(_Playing room) {
+  static _OverlayRelay? connect(_Playing room,
+      {void Function(_OverlayRelay)? onClosed}) {
     final window=room.widget.s.window;
     if (window is! OverlayChatSink || !room.chat || !room._masterChat || room._onlySound) return null;
     final sink=window as OverlayChatSink;
@@ -32,7 +33,7 @@ final class _OverlayRelay {
         'danmakuScrollEnabled','danmakuReverse','danmakuTopEnabled','danmakuBottomEnabled',
         'danmakuFixedSeconds',
       ]) key:read(key),
-    });
+    },onClosed);
   }
 
   final _Playing _room;
@@ -46,8 +47,13 @@ final class _OverlayRelay {
   final _sent=<int,ChatEvent>{};
   final _remove=<int>{};
   Duration _next=Duration.zero;
+  final void Function(_OverlayRelay)? _retired;
   bool _sending=false,_closed=false;
   int _serial=0;
+
+  /// Whether this relay still owns the danmaku for its room. A relay that has
+  /// stopped must not keep suppressing the room's own flight canvas.
+  bool get live=>!_closed;
 
   bool get _active=>!_closed && _room.mounted && !_room.leaving && _room.floating &&
       _room.room.id==_roomId && identical(_room.session.active,_owner);
@@ -149,11 +155,17 @@ final class _OverlayRelay {
     if (_closed) return;
     // This reset is ordered before a replacement relay on the same channel,
     // even if the previous draw has not yet returned its acknowledgement.
-    if ((reset || _sending) && _active) unawaited(_send({'clear':true}));
+    // Anything the native copy already holds has to be dropped too: it keeps
+    // painting those rows for their whole lifetime otherwise, which outlives
+    // the window that owned them.
+    if (_active && (reset || _sending || _sent.isNotEmpty)) {
+      unawaited(_send({'clear':true}));
+    }
     _closed=true;
     _art.clear();
     unawaited(_events.cancel());
     _sent.clear();
     _remove.clear();
+    _retired?.call(this);
   }
 }

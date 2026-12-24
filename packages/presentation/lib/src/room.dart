@@ -1335,14 +1335,17 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
         _advance.observe(session);
         if (!locked && !floating) _reveal();
       }
+      // Minimising and restoring never carry a window mode of their own, so a
+      // relay left behind by the previous one has to be dropped here instead
+      // of waiting for a normal/floating transition that may never come.
+      if (!floating) _bindOverlay();
       return;
     }
     setState((){
       floating=mode==WindowMode.floating;
       systemFull=mode==WindowMode.fullscreen;
     });
-    _overlayRelay?.close();
-    _overlayRelay=floating?_OverlayRelay.connect(this):null;
+    _bindOverlay();
     this._syncVideoText();
     _countTime();
     _rotation?.observe();
@@ -1366,6 +1369,26 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
       _reveal();
       _advance.observe(session);
     }
+  }
+
+  /// Points the native overlay at this room exactly while it floats. Called on
+  /// every mode change so the two sides can never disagree for long.
+  void _bindOverlay() {
+    final previous=_overlayRelay;
+    _overlayRelay=null;
+    previous?.close();
+    if (floating && mounted && !leaving) {
+      _overlayRelay=_OverlayRelay.connect(this,onClosed:_releaseOverlay);
+    }
+  }
+
+  /// A relay that stopped on its own (lost surface, replaced decoder, refused
+  /// draw) hands the danmaku back to the room's flight canvas. Without this
+  /// the closed relay stayed referenced and silenced the canvas permanently.
+  void _releaseOverlay(_OverlayRelay relay) {
+    if (!identical(_overlayRelay,relay)) return;
+    _overlayRelay=null;
+    if (mounted && !leaving) setState(() {});
   }
 
   Object? _dragOwner;
@@ -1947,8 +1970,11 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     _sleepTimer?.cancel();
     _entryTimer?.cancel();
     _advance.dispose();
-    _overlayRelay?.close();
+    // Detach before closing: the relay reports its own retirement, and that
+    // report must not touch state during tear-down.
+    final relay=_overlayRelay;
     _overlayRelay=null;
+    relay?.close();
     _windowEvents?.cancel();
     _systemClock.clear();
     final desktop=widget.s.desktop;
@@ -3311,7 +3337,8 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     final translate = !floating && (editing || _tr.activeListenable.value);
     final portraitFull = cinema && !floating && MediaQuery.orientationOf(context) == Orientation.portrait;
     final portraitMode = _upright && !floating ? _portraitChat : 'followGlobal';
-    final showChat = _overlayRelay==null && chat && session.stage!=Stage.resolving && session.stage!=Stage.failed && portraitMode != 'hidden' && (!floating || widget.s.library.preference('pipChat') != false);
+    final nativeChat = _overlayRelay?.live ?? false;
+    final showChat = !nativeChat && chat && session.stage!=Stage.resolving && session.stage!=Stage.failed && portraitMode != 'hidden' && (!floating || widget.s.library.preference('pipChat') != false);
     final stacked = portraitFull && _stacked;
     final running=_videoText!=null ? session.stage==Stage.playing && !_finished :
         session.stage==Stage.playing || (!_pauseFlights && session.stage==Stage.paused);
