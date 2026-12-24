@@ -502,6 +502,127 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
             semanticLabel:ClientWords.of(ctx,'标记用户'))),
   );
 
+  /// The SurfaceView path can leave the Flutter surface untouched by drawing
+  /// the flight danmaku on a platform layer below it. Only the upright player
+  /// qualifies: the portrait list and the floating window keep their own
+  /// renderers and stay on the Flutter side.
+  PlaybackOutput get _flightOutput =>
+      PlaybackOutput(widget.s.operatingSystem, widget.s.library);
+
+  /// Why the platform layer cannot carry the danmaku right now, or null.
+  String? _nativeBlocker() {
+    if (widget.s.operatingSystem != 'android') return '非 Android';
+    if (widget.s.televisionLayout) return '电视布局';
+    if (floating) return '悬浮窗';
+    if (_inApp) return '应用内小窗';
+    if (_minimized) return '最小化';
+    if (!_front) return '不在前台';
+    if (_hidden) return '应用已隐藏';
+    if (session.stage != Stage.playing) return '未在播放';
+    if (session.active is! DirectVideoOutput) return '播放器不是直连输出';
+    if (_upright) return '画面是竖屏';
+    return null;
+  }
+
+  bool _wantsNativeFlights() => _flightOutput.useSurface && _nativeBlocker() == null;
+
+  int get _nativeFlightFps {
+    final automatic = widget.s.library.preference('danmakuAutoFps') != false;
+    if (automatic) return 60;
+    final configured = preferenceRules['danmakuFps']!
+        .normalize(widget.s.library.preference('danmakuFps')) as int;
+    return configured.clamp(30, 120);
+  }
+
+  String? _nativeSignature;
+  bool _nativeReadyNoticed = false;
+  bool _nativeFailNoticed = false;
+
+  /// Returns true when the platform layer took the message, so the Flutter
+  /// canvas never receives it and keeps its idle frame.
+  bool _offerNativeFlight(ChatEvent event, int? tint, Duration delay) {
+    if (!FlightLayerHost.supported) {
+      FlightLayerHost.status = '通道不可用';
+      return false;
+    }
+    // A hidden canvas keeps nothing on screen, so the layer has to stop too.
+    if (_opacity <= 0 || _area <= 0) {
+      if (FlightLayerHost.attached) unawaited(FlightLayerHost.detach());
+      FlightLayerHost.status = '未启用：弹幕已隐藏';
+      return false;
+    }
+    if (!_wantsNativeFlights()) {
+      if (FlightLayerHost.attached) unawaited(FlightLayerHost.detach());
+      final blocker = _nativeBlocker();
+      FlightLayerHost.status = blocker == null
+          ? '未启用：不是 SurfaceView 输出'
+          : '未启用：$blocker';
+      // Only speak up when the user did ask for the SurfaceView path.
+      if (_flightOutput.useSurface && blocker != null && !_nativeFailNoticed) {
+        _nativeFailNoticed = true;
+        notice(context, '弹幕图层未启用：$blocker');
+      }
+      return false;
+    }
+    final text = event.text.trim();
+    if (text.isEmpty) return false;
+    if (!FlightLayerHost.attached) {
+      unawaited(_attachNativeFlights());
+      return false;
+    }
+    _syncNativeOptions();
+    FlightLayerHost.feed(
+      text,
+      tint ?? (0xff000000 | (event.color & 0xffffff)),
+      delayMs: delay.inMilliseconds.clamp(0, 20000).toInt(),
+    );
+    return true;
+  }
+
+  /// Options change while the room stays open; push them once per change.
+  void _syncNativeOptions() {
+    final border = DanmakuLook.readMetric(widget.s.library, 'danmakuFontBorder');
+    final stroke = widget.s.library.preference('enableDanmakuStroke') == true;
+    final weight = preferenceRules['danmakuFontWeight']!
+        .normalize(widget.s.library.preference('danmakuFontWeight')) as int;
+    final signature =
+        '$font|$speed|$_opacity|$_area|$border|$stroke|$weight|$_nativeFlightFps';
+    if (signature == _nativeSignature) return;
+    _nativeSignature = signature;
+    unawaited(FlightLayerHost.configure(
+      font: font, speed: speed, opacity: _opacity, area: _area,
+      border: border, stroke: stroke, weight: weight,
+      rows: 16, fps: _nativeFlightFps,
+    ));
+  }
+
+  Future<void> _attachNativeFlights() async {
+    if (FlightLayerHost.attached) return;
+    final stroke = widget.s.library.preference('enableDanmakuStroke') == true;
+    final border = DanmakuLook.readMetric(widget.s.library, 'danmakuFontBorder');
+    final weight = preferenceRules['danmakuFontWeight']!
+        .normalize(widget.s.library.preference('danmakuFontWeight')) as int;
+    final ok = await FlightLayerHost.attach(
+      font: font, speed: speed, opacity: _opacity, area: _area,
+      border: border, stroke: stroke, weight: weight,
+      rows: 16, fps: _nativeFlightFps,
+    );
+    if (!mounted) return;
+    if (!ok) {
+      if (!_nativeFailNoticed) {
+        _nativeFailNoticed = true;
+        notice(context, '弹幕图层未挂载：${FlightLayerHost.lastResult}');
+      }
+      return;
+    }
+    if (!_nativeReadyNoticed) {
+      _nativeReadyNoticed = true;
+      notice(context, '弹幕图层已接管（兼容模式）');
+    }
+    // The Flutter canvas may hold a few frames from before the hand-over.
+    _flight.currentState?._resetFlights();
+  }
+
   Widget _portraitMessages(EdgeInsets safe, bool running, String mode) {
     if (_opacity <= 0 || _area <= 0) return const SizedBox.shrink();
     final revealed = controls && !locked;
@@ -3684,6 +3805,7 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
       _overlayRelay?.clear();
       _flight.currentState?._resetFlights();
       _portraits.currentState?.clear();
+      FlightLayerHost.clear();
     },
     present:(event,{required bool replay})=>_presentComment(event,replay:replay),
   );
@@ -3693,6 +3815,9 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
         event.kind==ChatKind.gift && !_gifts.fly)) return;
     final mark=_mark(event);
     final color=mark==null?null:_markColor(mark.style,Theme.of(context).colorScheme);
+    // Live lines move to the platform layer; replayed ones keep the Flutter
+    // canvas so the history window stays untouched.
+    if (!replay && _offerNativeFlight(event, color?.toARGB32(), queuedFor)) return;
     input.add(_ChatPaint(event,color,queuedFor:queuedFor));
   }
   late ChatSession conversation = _newConversation();
