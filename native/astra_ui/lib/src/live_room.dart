@@ -723,9 +723,14 @@ class LiveControlBar extends StatelessWidget {
                     ),
                   ),
                 ),
+        // A loose Flexible keeps the slot's share of the row but gives the
+        // unused part back to nobody, so the trailing spacer stays empty and
+        // the full-screen button stops short of the right edge. The budget
+        // below already assumes a fixed 132px slot.
         if(quick)
-          Flexible(child:TextButton.icon(
-            style:TextButton.styleFrom(foregroundColor:Colors.white,backgroundColor:Colors.black54),
+          SizedBox(width:132,child:TextButton.icon(
+            style:TextButton.styleFrom(foregroundColor:Colors.white,backgroundColor:Colors.black54,
+              padding:const EdgeInsets.symmetric(horizontal:8)),
             onPressed:()=>onAction(RoomAction.compose),icon:const Icon(AstraIcons.sendActive,size:18),
             label:const AstraText('发本地弹幕',maxLines:1,overflow:TextOverflow.ellipsis))),
         if(full && !quick) control(context,AstraIcons.sendActive,RoomAction.compose,'发送本地弹幕'),
