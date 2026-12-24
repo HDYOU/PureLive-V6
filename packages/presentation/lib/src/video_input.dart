@@ -31,6 +31,10 @@ class _VideoInput {
   int _textureRequest=0;
   bool get _available=>!disposed && owner.mounted && owner._front && !owner.locked &&
       !owner.floating && !owner.leaving;
+  // Last raw contact event from the surface. A pointer released while an
+  // overlay covers the player never reports its up here, and the stale id
+  // would keep every later touch looking like a second finger.
+  DateTime _contactSeen=DateTime.now();
   bool get suppressTap=>_multi || _blocked;
 
 
@@ -62,6 +66,7 @@ class _VideoInput {
   }
 
   void releasePointer(PointerEvent event) {
+    _contactSeen=DateTime.now();
     if (_down?.$1==event.pointer) _down=null;
     if (event is PointerCancelEvent) {
       _abortSeek();
@@ -77,6 +82,22 @@ class _VideoInput {
   }
   void edgeDown(PointerDownEvent event,int contacts) {
     cancelEdge();
+    final now=DateTime.now();
+    final gap=now.difference(_contactSeen);
+    _contactSeen=now;
+    // A down after a real pause always starts a new gesture. Drop the contact
+    // ids an earlier drag failed to release, otherwise [_multi] and [_blocked]
+    // latch on for the rest of the session: the tap-to-reveal handler bows
+    // out and the pinch recognizer refuses to start.
+    if (contacts>1 && gap>const Duration(milliseconds:1500)) {
+      owner._contacts
+        ..clear()
+        ..add(event.pointer);
+      contacts=1;
+      _multi=false;
+      _blocked=false;
+      _down=null;
+    }
     // ScaleGestureRecognizer may end its one-finger gesture before the
     // first two-finger update. Retire its preview at raw pointer-down.
     if (contacts==1) {
@@ -185,6 +206,13 @@ class _VideoInput {
     });
   }
   void start(ScaleStartDetails info) {
+    // The flags can outlive the contacts that set them. Recover them as soon
+    // as a gesture starts with a single recorded pointer, so a stuck session
+    // does not have to be reopened to pinch again.
+    if (_blocked && info.pointerCount<=1 && owner._contacts.length<=1) {
+      _blocked=false;
+      _multi=false;
+    }
     if (!_available || _blocked || _multi && info.pointerCount!=2 ||
         !info.localFocalPoint.isFinite) return;
     gesture++;
