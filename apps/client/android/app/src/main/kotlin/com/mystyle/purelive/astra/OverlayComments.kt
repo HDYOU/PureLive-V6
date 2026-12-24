@@ -62,6 +62,10 @@ internal class OverlayComments(context: Context) : View(context) {
     }
 
     private companion object {
+        /** How long a lane may stay empty before the band gives the space back.
+         * Relayout is cheap but not free: rebuilding the display list twice a
+         * second in a quiet room would cost more than the empty lanes. */
+        const val SHRINK_MS=600L
         const val TAG="DanmakuPerf"
         const val BUDGET_MS=32L
         const val MERGE_MS=900L
@@ -105,6 +109,8 @@ internal class OverlayComments(context: Context) : View(context) {
     private var alphaByte=255
     private var maxLines=0
     private var rows=0
+    private var shown=0
+    private var shrinkAt=0L
     private var reverse=false
     private var frameLimit=30
     private var checkRateAt=0L
@@ -222,6 +228,8 @@ internal class OverlayComments(context: Context) : View(context) {
         recent.clear()
         pool.trim()
         ready=false
+        shown=0
+        shrinkAt=0L
         removeCallbacks(tick)
         scheduled=false
         invalidate()
@@ -260,8 +268,14 @@ internal class OverlayComments(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int,h: Int,oldw: Int,oldh: Int) {
         super.onSizeChanged(w,h,oldw,oldh)
-        // Never transplant a portrait row onto a newly sized landscape lane.
-        reset()
+        // Height now follows the lane count, so a height-only pass must keep
+        // the live rows. Width decides where a row starts and how far a span
+        // travels, so that one still invalidates every cached span.
+        if (w!=oldw || oldw==0) {
+            // Never transplant a portrait row onto a newly sized landscape lane.
+            reset()
+            applyBand()
+        }
     }
 
     // The danmaku band is a slice of the host window, not the whole surface: a
@@ -272,20 +286,68 @@ internal class OverlayComments(context: Context) : View(context) {
         return (host*bandRatio).toInt().coerceIn(1, max(1,host))
     }
 
+    /** Height for [shown] lanes, never past the area the user allowed. Before
+     * the first configure there is no metrics yet, so the whole band is used. */
+    private fun bandHeight(limit: Int): Int {
+        if (pitch<=0f || shown<=0) return limit
+        return ceil(shown*pitch).toInt().coerceIn(1,limit)
+    }
+
     private fun applyBand() {
         // The host window has no size before its first layout pass.
         if ((parent as? View)?.height?.let { it>0 } != true) return
-        val target=bandTarget()
         val params=layoutParams ?: return
+        val target=bandHeight(bandTarget())
         if (params.height==target) return
         params.height=target
         layoutParams=params
     }
 
-    // Only the band can change, so the dirty rect never covers the video.
+    /** Highest lane in use plus one, ignoring gaps left by fixed rows. */
+    private fun used(): Int {
+        var top=0
+        for (line in lines) if (line.row>=top) top=line.row+1
+        return top
+    }
+
+    /** Grows the band the moment a lane is taken, so the new row is inside the
+     * view on the frame it first paints. Shrinking waits for settle(): the
+     * lanes it gives back may still be needed by the next message. */
+    private fun grow() {
+        if (rows<=0) return
+        val want=used().coerceIn(1,rows)
+        if (want<=shown) return
+        shown=want
+        shrinkAt=SystemClock.uptimeMillis()+SHRINK_MS
+        applyBand()
+        invalidate()
+    }
+
+    /** Gives empty lanes back once the band has stayed quiet. Only lanes above
+     * the highest occupied row are ever dropped, so nothing on screen moves. */
+    private fun settle(now: Long) {
+        if (rows<=0 || shown<=1) return
+        val want=used().coerceIn(1,rows)
+        if (want>=shown) { shrinkAt=now+SHRINK_MS; return }
+        if (now<shrinkAt) {
+            // Once the last lane empties nothing else wakes the canvas, so the
+            // pending shrink has to schedule its own wakeup.
+            if (lines.isEmpty()) {
+                posting.postDelayed({ settle(SystemClock.uptimeMillis()) }, shrinkAt-now+16L)
+            }
+            return
+        }
+        shown=want
+        posting.post {
+            applyBand()
+            invalidate()
+        }
+    }
+
+    // The view is exactly the band now, so the whole of it may be repainted.
     private fun refresh() {
-        val bottom=(baseline+rows*pitch+border).toInt().coerceIn(1, max(1,height))
-        invalidate(0, 0, width, bottom)
+        if (width<=0 || height<=0) return
+        invalidate(0, 0, width, height)
     }
 
     /** Asks for the next frame under the frame budget instead of one repaint
@@ -347,9 +409,12 @@ internal class OverlayComments(context: Context) : View(context) {
         baseline=border+(lineHeight-metric.top-metric.bottom)/2f
         pitch=lineHeight+2*border+2*density
         bandRatio=number("pipDanmakuArea",.5f,.1f,1f)
-        applyBand()
         val band=bandTarget()
         rows=(band/pitch).toInt().coerceIn(if (band.toFloat()>=pitch) 1 else 0,20)
+        // A resize or a font change invalidates the previous lane count.
+        shown=shown.coerceIn(0,rows)
+        shrinkAt=0L
+        applyBand()
         // Row height changed, so every cached line is the wrong size.
         if (frozen!=null && frozen.pitch!=pitch) dropShared()
         style=Style(size,width2,baseline,pitch,alpha,ink)
@@ -637,6 +702,8 @@ internal class OverlayComments(context: Context) : View(context) {
         if (data["top"]==true) add(true)
         if (data["bottom"]==true) add(true,true)
         if (data["scroll"]==true) add(false)
+        // The lane the message just took has to exist before it is drawn.
+        grow()
         retainArt()
         // A fixed row may have queued its expiry several seconds ahead.
         // A new scrolling item must wake that sleeping canvas immediately.
@@ -663,6 +730,7 @@ internal class OverlayComments(context: Context) : View(context) {
         Log.d(TAG,"fps=${count/2.0} draw=${spentNs/1e6/count}ms " +
             "prune=${pruneNs/1e6/count} adv=${advNs/1e6/count} blit=${blitNs/1e6/count} " +
             "layout=${layoutNs/1e6/lays}ms/x$layoutCount rows=${lines.size} " +
+            "cap=$rows vis=$shown " +
             "hit=$hits miss=$misses drop=$drops shared=${shared.size} pool=${pool.held/1024}KB")
         frames=0
         hits=0
@@ -679,7 +747,8 @@ internal class OverlayComments(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (!running || lines.isEmpty()) return
+        if (!running) return
+        if (lines.isEmpty()) { settle(SystemClock.uptimeMillis()); return }
         val began=System.nanoTime()
         // A bitmap handed back this frame may still sit in the display list of
         // the frame before it; the pool only reissues it from the next one on.
@@ -689,7 +758,8 @@ internal class OverlayComments(context: Context) : View(context) {
         prune(now)
         val cut1=System.nanoTime()
         pruneNs+=cut1-began
-        if (lines.isEmpty()) return
+        if (lines.isEmpty()) { settle(now); return }
+        settle(now)
         val nextFrame=art.advance(now)
         val cut2=System.nanoTime()
         advNs+=cut2-cut1
@@ -715,7 +785,7 @@ internal class OverlayComments(context: Context) : View(context) {
         spentNs+=cut3-began
         frames++
         if (debugCost && (frames and 15L)==0L) {
-            val text="draw=${spentNs/1e6/frames}ms hit+$hits rows=${lines.size}"
+            val text="draw=${spentNs/1e6/frames}ms hit+$hits rows=${lines.size} vis=$shown"
             brush.textSize=11*density
             val faded=brush.alpha
             brush.alpha=200
