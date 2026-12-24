@@ -252,6 +252,7 @@ class _MediaInfoState extends State<_MediaInfo> with WidgetsBindingObserver {
       if (_versionLabel(data?.mpvVersion)!='—') 'mpv':_versionLabel(data?.mpvVersion),
       if (_versionLabel(data?.ffmpegVersion)!='—') 'FFmpeg':_versionLabel(data?.ffmpegVersion),
       '视频输出':_label(data?.output),
+      '弹幕图层':FlightLayerHost.status,
       if (_label(data?.audioOutput)!='—') '音频输出':_label(data?.audioOutput),
       '请求解码':data?.requested=='no'?ClientWords.of(context,'软件解码'):_label(data?.requested),
       '实际硬解':_activeDecoder(data?.hardware),

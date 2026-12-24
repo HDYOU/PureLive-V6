@@ -540,7 +540,10 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
   /// Returns true when the platform layer took the message, so the Flutter
   /// canvas never receives it and keeps its idle frame.
   bool _offerNativeFlight(ChatEvent event, int? tint) {
-    if (!FlightLayerHost.supported) return false;
+    if (!FlightLayerHost.supported) {
+      FlightLayerHost.status = '通道不可用';
+      return false;
+    }
     // A hidden canvas keeps nothing on screen, so the layer has to stop too.
     if (_opacity <= 0 || _area <= 0) {
       if (FlightLayerHost.attached) unawaited(FlightLayerHost.detach());
@@ -548,8 +551,11 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     }
     if (!_wantsNativeFlights()) {
       if (FlightLayerHost.attached) unawaited(FlightLayerHost.detach());
-      // Only speak up when the user did ask for the SurfaceView path.
       final blocker = _nativeBlocker();
+      FlightLayerHost.status = blocker == null
+          ? '未启用：不是 SurfaceView 输出'
+          : '未启用：$blocker';
+      // Only speak up when the user did ask for the SurfaceView path.
       if (_flightOutput.useSurface && blocker != null && !_nativeFailNoticed) {
         _nativeFailNoticed = true;
         notice(context, '弹幕图层未启用：$blocker');

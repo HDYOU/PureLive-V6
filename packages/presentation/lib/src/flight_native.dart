@@ -21,6 +21,9 @@ abstract final class FlightLayerHost {
   /// need a logcat session.
   static String lastResult = '';
 
+  /// One line for the player info panel: why the layer is on or off.
+  static String status = '未尝试';
+
   /// A new room may find the same SurfaceView again after an earlier failure.
   static void reset() {
     _supported = true;
@@ -52,6 +55,7 @@ abstract final class FlightLayerHost {
       });
       lastResult = result ?? 'null';
       final ok = lastResult == 'ok';
+      status = ok ? '已接管' : '未挂载：$lastResult';
       if (stamp != _stamp) return _attached;
       // A missing SurfaceView is a temporary state; the caller keeps using the
       // Flutter canvas and asks again after the retry window.
