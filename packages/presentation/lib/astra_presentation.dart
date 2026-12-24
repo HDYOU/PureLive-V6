@@ -107,6 +107,7 @@ part 'src/rewind.dart';
 part 'src/video_input.dart';
 part 'src/room_layout.dart';
 part 'src/room_sound.dart';
+part 'src/room_volume.dart';
 part 'src/room_listening.dart';
 part 'src/system_labels.dart';
 part 'src/room_switch.dart';

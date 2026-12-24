@@ -2570,6 +2570,9 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
       case RoomAction.audio:
         _toggleListening();
         return;
+      case RoomAction.volume:
+        await _openVolumeSheet();
+        return;
       case RoomAction.playPause:
         await _toggleMedia();
         return;
