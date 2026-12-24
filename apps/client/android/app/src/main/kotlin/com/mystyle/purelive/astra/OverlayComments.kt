@@ -135,22 +135,24 @@ internal class OverlayComments(context: Context) : View(context) {
 
     /** One queue drained with a time budget, so a burst of messages cannot
      * block the worker for a whole second. */
-    private val drain=Runnable {
-        val began=SystemClock.uptimeMillis()
-        while (true) {
-            val line=synchronized(pending) { pending.removeFirstOrNull() } ?: break
-            val frozen=style
-            if (frozen==null || line.label==null) continue
-            val gen=line.gen
-            val key=line.key
-            val bitmap=bleach(line,frozen) ?: continue
-            posting.post { commit(line,gen,key,bitmap) }
-            if (SystemClock.uptimeMillis()-began>BUDGET_MS) break
+    private val drain: Runnable = object : Runnable {
+        override fun run() {
+            val began=SystemClock.uptimeMillis()
+            while (true) {
+                val line=synchronized(pending) { pending.removeFirstOrNull() } ?: break
+                val frozen=style
+                if (frozen==null || line.label==null) continue
+                val gen=line.gen
+                val key=line.key
+                val bitmap=bleach(line,frozen) ?: continue
+                posting.post { commit(line,gen,key,bitmap) }
+                if (SystemClock.uptimeMillis()-began>BUDGET_MS) break
+            }
+            val more=synchronized(pending) {
+                if (pending.isEmpty()) { draining=false; false } else true
+            }
+            if (more) mixer.post(this)
         }
-        val more=synchronized(pending) {
-            if (pending.isEmpty()) { draining=false; false } else true
-        }
-        if (more) mixer.post(drain)
     }
 
     init {
