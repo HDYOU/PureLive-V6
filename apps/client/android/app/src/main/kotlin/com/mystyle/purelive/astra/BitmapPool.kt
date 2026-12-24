@@ -8,6 +8,10 @@ import android.graphics.Bitmap
  * A display list recorded for the previous frame may still reference a bitmap
  * that was just handed back, so a returned bitmap only becomes available again
  * from the following frame on. [advance] is called once per painted frame.
+ *
+ * Rows are rasterised on a worker while emoji rows are rasterised inline, so
+ * every entry point is serialised: the critical sections are a few map lookups
+ * and never hold a bitmap operation.
  */
 internal class BitmapPool(private val limit: Int = 6 * 1024 * 1024) {
     private class Held(val bitmap: Bitmap, val returned: Long)
@@ -16,11 +20,16 @@ internal class BitmapPool(private val limit: Int = 6 * 1024 * 1024) {
     private var bytes = 0
     private var frame = 0L
 
+    /** Pixel bytes currently parked for reuse. */
+    val held: Int get() = bytes
+
+    @Synchronized
     fun advance() {
         frame++
     }
 
     /** A matching bitmap, or null when the allocation itself fails. */
+    @Synchronized
     fun obtain(width: Int, height: Int): Bitmap? {
         if (width < 1 || height < 1) return null
         val queue = buckets[key(width, height)]
@@ -36,6 +45,7 @@ internal class BitmapPool(private val limit: Int = 6 * 1024 * 1024) {
         }
     }
 
+    @Synchronized
     fun release(bitmap: Bitmap) {
         if (bitmap.isRecycled) return
         val size = bitmap.byteCount
@@ -46,6 +56,7 @@ internal class BitmapPool(private val limit: Int = 6 * 1024 * 1024) {
     }
 
     /** Drops every idle bitmap. Live owners are untouched. */
+    @Synchronized
     fun trim() {
         val entries = buckets.entries.iterator()
         while (entries.hasNext()) {
