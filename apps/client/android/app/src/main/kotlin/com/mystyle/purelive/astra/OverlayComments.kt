@@ -1,6 +1,7 @@
 package com.mystyle.purelive.astra
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -13,6 +14,7 @@ import android.text.TextPaint
 import android.view.View
 import java.io.File
 import java.util.concurrent.ForkJoinPool
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -20,9 +22,9 @@ import kotlin.math.roundToInt
 /** Uses only the room's accepted events and app-owned resources.
  * No separate network, font download or chat session. */
 internal class OverlayComments(context: Context) : View(context) {
-    private data class Line(
+    private class Line(
         val id: Long, val label: OverlayLabel, val color: Int, val span: Float, val row: Int,
-        val start: Long, val fixed: Boolean, val expires: Long,
+        val start: Long, val fixed: Boolean, val expires: Long, val bitmap: Bitmap?,
     )
 
     private companion object {
@@ -40,8 +42,11 @@ internal class OverlayComments(context: Context) : View(context) {
 
     private var selection=0L
     private var family: Typeface?=null
-    private val art=OverlayArt()
+    private val pool=BitmapPool()
+    private val art=OverlayArt(pool)
     private val ink=TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val crayon=Canvas()
+    private val live=HashSet<Long>(24)
     private val lines=ArrayList<Line>(20)
     private var density=1f
     private var baseline=0f
@@ -59,9 +64,11 @@ internal class OverlayComments(context: Context) : View(context) {
     private var ready=false
     private var running=true
     private var scheduled=false
+    private var plain=false
+    private var bandRatio=.5f
     private val tick=Runnable {
         scheduled=false
-        if (running && lines.isNotEmpty() && isAttachedToWindow) invalidate()
+        if (running && lines.isNotEmpty() && isAttachedToWindow) refresh()
     }
 
     init {
@@ -101,6 +108,7 @@ internal class OverlayComments(context: Context) : View(context) {
 
     fun trim() {
         art.trim()
+        pool.trim()
         invalidate()
     }
 
@@ -110,12 +118,18 @@ internal class OverlayComments(context: Context) : View(context) {
     }
 
     private fun reset() {
-        lines.clear()
+        releaseLines()
         art.clear()
+        pool.trim()
         ready=false
         removeCallbacks(tick)
         scheduled=false
         invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        applyBand()
     }
 
     override fun onDetachedFromWindow() {
@@ -123,6 +137,7 @@ internal class OverlayComments(context: Context) : View(context) {
         family=null
         ink.typeface=null
         reset()
+        pool.trim()
         super.onDetachedFromWindow()
     }
 
@@ -130,6 +145,30 @@ internal class OverlayComments(context: Context) : View(context) {
         super.onSizeChanged(w,h,oldw,oldh)
         // Never transplant a portrait row onto a newly sized landscape lane.
         reset()
+    }
+
+    // The danmaku band is a slice of the host window, not the whole surface: a
+    // smaller view means less work to record, rasterise and upload per frame.
+    private fun bandTarget(): Int {
+        val host=(parent as? View)?.height?.takeIf { it>0 }
+            ?: resources.displayMetrics.heightPixels
+        return (host*bandRatio).toInt().coerceIn(1, max(1,host))
+    }
+
+    private fun applyBand() {
+        // The host window has no size before its first layout pass.
+        if ((parent as? View)?.height?.let { it>0 } != true) return
+        val target=bandTarget()
+        val params=layoutParams ?: return
+        if (params.height==target) return
+        params.height=target
+        layoutParams=params
+    }
+
+    // Only the band can change, so the dirty rect never covers the video.
+    private fun refresh() {
+        val bottom=(baseline+rows*pitch+border).toInt().coerceIn(1, max(1,height))
+        invalidate(0, 0, width, bottom)
     }
 
     private fun configure(options: Map<*,*>) {
@@ -155,8 +194,11 @@ internal class OverlayComments(context: Context) : View(context) {
         val lineHeight=max(metric.bottom-metric.top,ink.textSize*1.25f)
         baseline=border+(lineHeight-metric.top-metric.bottom)/2f
         pitch=lineHeight+2*border+2*density
-        rows=(height*number("pipDanmakuArea",.5f,.1f,1f)/pitch).toInt()
-            .coerceIn(if (height>=pitch) 1 else 0,20)
+        plain=options["pipDanmaNoEmojiMode"]==true
+        bandRatio=number("pipDanmakuArea",.5f,.1f,1f)
+        applyBand()
+        val band=bandTarget()
+        rows=(band/pitch).toInt().coerceIn(if (band.toFloat()>=pitch) 1 else 0,20)
         speed=number("pipDanmakuSpeed",90f,20f,400f)*density*factor/1000f
         reverse=options["danmakuReverse"]==true
         maxLines=number("pipDanmakuMaxVisibleCount",6f,1f,20f).toInt()
@@ -166,34 +208,60 @@ internal class OverlayComments(context: Context) : View(context) {
         ready=true
     }
 
+    private fun releaseLine(line: Line) {
+        line.bitmap?.let { pool.release(it) }
+    }
+
+    private fun releaseLines() {
+        for (line in lines) releaseLine(line)
+        lines.clear()
+    }
+
     private fun retainArt() {
-        val live=linkedSetOf<Long>()
+        live.clear()
         for (line in lines) live.addAll(line.label.ids)
         art.retain(live)
     }
 
-    fun needed(data: Map<*,*>): List<Long> =
-        art.missing((data["art"] as? Number)?.toLong())
+    /** Drops expired rows. Scans by index, so no iterator or set is allocated. */
+    private fun prune(now: Long): Boolean {
+        var removed=false
+        for (index in lines.indices.reversed()) {
+            if (lines[index].expires<=now) {
+                releaseLine(lines.removeAt(index))
+                removed=true
+            }
+        }
+        if (removed) retainArt()
+        return removed
+    }
+
+    fun needed(data: Map<*,*>): List<Long> {
+        if (plain) return emptyList()
+        return art.missing((data["art"] as? Number)?.toLong())
+    }
 
     fun receive(data: Map<*,*>) {
         if (data["clear"]==true) reset()
         if (!running || !isAttachedToWindow || width<1 || height<1) return
         val now=SystemClock.uptimeMillis()
-        val expired=lines.removeAll { it.expires<=now }
-        if (expired) {
-            retainArt()
-            invalidate()
-        }
+        if (prune(now)) refresh()
         val frame=(data["art"] as? Number)?.toLong()
         if (frame!=null) {
-            if (art.accept(frame,data,now)) invalidate()
+            // Plain mode never subscribes to pictures, so no frame is stored.
+            if (!plain && art.accept(frame,data,now)) refresh()
             return
         }
         val remove=data["remove"] as? List<*>
         if (!remove.isNullOrEmpty()) {
-            lines.removeAll { line->remove.any { (it as? Number)?.toLong()==line.id } }
+            for (index in lines.indices.reversed()) {
+                val id=lines[index].id
+                if (remove.any { (it as? Number)?.toLong()==id }) {
+                    releaseLine(lines.removeAt(index))
+                }
+            }
             retainArt()
-            invalidate()
+            refresh()
         }
         val raw=data["text"] as? String ?: return
         if (raw.isBlank() || raw.length>1024) return
@@ -204,7 +272,7 @@ internal class OverlayComments(context: Context) : View(context) {
         if (lines.size>=maxLines) return
         val color=((data["color"] as? Number)?.toInt() ?: Color.WHITE) and 0x00ffffff
         ink.style=Paint.Style.FILL
-        val text=art.decorate(raw,data["slots"] as? List<*>,ink)
+        val text=art.decorate(raw,data["slots"] as? List<*>,ink,plain)
         fun add(fixed: Boolean,lower: Boolean=false) {
             if (lines.size>=maxLines) return
             val range=if (lower) rows-1 downTo 0 else 0 until rows
@@ -218,8 +286,11 @@ internal class OverlayComments(context: Context) : View(context) {
             if (room<=0) return
             val label=art.layout(text,ink,room) ?: return
             val span=label.width+2*border
+            // The line never changes once it is laid out, so its pixels are
+            // rasterised once. Every frame afterwards is one drawBitmap.
+            val bitmap=raster(label,span,color) ?: return
             val life=if (fixed) holdMs else ((span+width)/speed).toLong()+1
-            lines.add(Line(id,label,color,span,row,now,fixed,now+life))
+            lines.add(Line(id,label,color,span,row,now,fixed,now+life,bitmap))
         }
         if (data["top"]==true) add(true)
         if (data["bottom"]==true) add(true,true)
@@ -227,7 +298,34 @@ internal class OverlayComments(context: Context) : View(context) {
         retainArt()
         // A fixed row may have queued its expiry several seconds ahead.
         // A new scrolling item must wake that sleeping canvas immediately.
-        if (lines.isNotEmpty()) invalidate()
+        if (lines.isNotEmpty()) refresh()
+    }
+
+    private fun raster(label: OverlayLabel,span: Float,color: Int): Bitmap? {
+        val w=ceil(span).toInt().coerceAtLeast(1)
+        val h=ceil(pitch).toInt().coerceAtLeast(1)
+        val bitmap=pool.obtain(w,h) ?: return null
+        try {
+            bitmap.eraseColor(Color.TRANSPARENT)
+            crayon.setBitmap(bitmap)
+            if (border>0f) {
+                ink.style=Paint.Style.STROKE
+                ink.strokeWidth=2*border
+                ink.color=Color.BLACK
+                ink.alpha=(alphaByte*.85f).roundToInt()
+                label.draw(crayon,border,baseline,ink)
+            }
+            ink.style=Paint.Style.FILL
+            ink.color=color or Color.BLACK
+            ink.alpha=alphaByte
+            label.draw(crayon,border,baseline,ink)
+        } catch (_: RuntimeException) {
+            pool.release(bitmap)
+            return null
+        } finally {
+            crayon.setBitmap(null)
+        }
+        return bitmap
     }
 
     // Flutter does not drive this window in the background. Use the
@@ -243,30 +341,27 @@ internal class OverlayComments(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!running || lines.isEmpty()) return
+        // A bitmap handed back this frame may still sit in the display list of
+        // the frame before it; the pool only reissues it from the next one on.
+        pool.advance()
         val now=SystemClock.uptimeMillis()
         sampleCadence(now)
-        if (lines.removeAll { it.expires<=now }) retainArt()
+        prune(now)
+        if (lines.isEmpty()) return
         val nextFrame=art.advance(now)
         var delay=if (nextFrame==Long.MAX_VALUE) Long.MAX_VALUE else max(nextFrame,frameDelay)
         for (line in lines) {
+            // Expiry drives the wakeup even for a row that is off screen now.
+            delay=min(delay,if (line.fixed) line.expires-now else frameDelay)
             val distance=(now-line.start)*speed
             val x=border+when {
                 line.fixed -> (width-line.span)/2f
                 reverse -> distance-line.span
                 else -> width-distance
             }
-            val y=baseline+line.row*pitch
-            if (border>0) {
-                ink.style=Paint.Style.STROKE
-                ink.color=Color.BLACK
-                ink.alpha=(alphaByte*.85f).roundToInt()
-                line.label.draw(canvas,x,y,ink)
-            }
-            ink.style=Paint.Style.FILL
-            ink.color=line.color or Color.BLACK
-            ink.alpha=alphaByte
-            line.label.draw(canvas,x,y,ink)
-            delay=min(delay,if (line.fixed) line.expires-now else frameDelay)
+            if (x+line.span+border<=0f || x-border>=width.toFloat()) continue
+            val bitmap=line.bitmap ?: continue
+            canvas.drawBitmap(bitmap,x-border,line.row*pitch,null)
         }
         if (scheduled) {
             removeCallbacks(tick)

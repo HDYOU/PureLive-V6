@@ -20,7 +20,7 @@ import kotlin.math.min
 
 /** One set of pixels per displayed image, even when the same reaction is
  * repeated across rows. No URI resolution, image files or player ownership. */
-internal class OverlayArt {
+internal class OverlayArt(private val pool: BitmapPool) {
     private companion object {
         const val POSTERS=48
         const val MAX_BYTES=8*1024*1024
@@ -52,10 +52,17 @@ internal class OverlayArt {
     private var posterOnly=false
     private val bitmapPaint=Paint(Paint.FILTER_BITMAP_FLAG)
     private val destination=RectF()
+    private val scratch=ByteBuffer.allocateDirect(FRAME_BYTES)
 
     fun clear() {
-        // A recorded render command may still refer to an old bitmap.
-        // Drop ownership rather than recycling it under the compositor.
+        // A display list recorded for the previous frame may still reference
+        // these bitmaps, so they go back to the pool, which hands a bitmap out
+        // again only after a later frame has been recorded.
+        for (movie in clips.values) {
+            for (image in movie.frames) pool.release(image)
+            movie.frames.clear()
+            movie.ends.clear()
+        }
         clips.clear()
         posterOnly=false
         bytes=0
@@ -73,9 +80,11 @@ internal class OverlayArt {
 
     private fun discard(movie: Movie,keep: Int) {
         while (movie.frames.size>keep) {
-            bytes-=movie.frames.removeAt(movie.frames.lastIndex).byteCount
+            val image=movie.frames.removeAt(movie.frames.lastIndex)
+            bytes-=image.byteCount
             movie.ends.removeAt(movie.ends.lastIndex)
             count--
+            pool.release(image)
         }
     }
 
@@ -137,15 +146,19 @@ internal class OverlayArt {
         val reserve=if (step==0) 0 else POSTERS-clips.values.count { it.frames.isNotEmpty() }
         if (bytes+pixels.size>MAX_BYTES-reserve*FRAME_BYTES ||
             count>=MAX_FRAMES-reserve) return still(movie)
-        val image=try {
-            // The Flutter readback is premultiplied RGBA, matching the
-            // native 8888 storage of an Android software bitmap.
-            Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).apply {
-                copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
-            }
-        } catch (_: IllegalArgumentException) {
+        val image=pool.obtain(w,h) ?: return still(movie)
+        try {
+            // The Flutter readback is premultiplied RGBA, matching the native
+            // 8888 storage of an Android software bitmap.
+            scratch.clear()
+            scratch.put(pixels)
+            scratch.rewind()
+            image.copyPixelsFromBuffer(scratch)
+        } catch (_: RuntimeException) {
+            pool.release(image)
             return still(movie)
         } catch (_: OutOfMemoryError) {
+            pool.release(image)
             return still(movie)
         }
         movie.frames.add(image)
@@ -210,8 +223,28 @@ internal class OverlayArt {
         }
     }
 
-    fun decorate(raw: String,slots: List<*>?,paint: TextPaint): CharSequence {
+    fun decorate(raw: String,slots: List<*>?,paint: TextPaint,plain: Boolean): CharSequence {
         if (slots.isNullOrEmpty() || slots.size>24) return raw
+        if (plain) {
+            // Plain mode never asks for pictures: every slot becomes its
+            // fallback text, so no bitmap is produced or retained.
+            val out=StringBuilder(raw.length)
+            var cursor=0
+            var previous=-1
+            for (item in slots) {
+                val slot=item as? Map<*,*> ?: continue
+                val offset=slot["offset"] as? Int ?: continue
+                val code=slot["fallback"] as? String ?: continue
+                if (offset<=previous || offset !in raw.indices || raw[offset]!='\ufffc') continue
+                if (code.isEmpty() || code.length>64) continue
+                out.append(raw,cursor,offset)
+                out.append(code)
+                cursor=offset+1
+                previous=offset
+            }
+            out.append(raw,cursor,raw.length)
+            return out.toString()
+        }
         val text=SpannableString(raw)
         var previous=-1
         for (item in slots) {
