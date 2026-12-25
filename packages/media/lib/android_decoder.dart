@@ -125,6 +125,12 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
   Future<void> useTexture() async {
     _preferSurface=false;
     if (_closed) return;
+    // A surface never received the fitted viewport. Drop the cached report so
+    // the texture widget publishes it again once it is laid out.
+    _viewPixels=(0,0);
+    _viewStable?.cancel();
+    _viewStable=null;
+    _viewNext=null;
     // A transform can be requested between create() and its platform reply.
     // In that interval _direct has not been published yet. The opening path
     // observes the new preference and shares this same transition.
@@ -396,6 +402,9 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
   Future<void> _finishRelease(bool keep) async {
     _closeSubtitles();
     _closed = true;
+    _viewStable?.cancel();
+    _viewStable = null;
+    _viewNext = null;
     _onInterruption=null;
     final id = _texture;
     if (id != null) _sessions.remove(id);
@@ -437,17 +446,72 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
     builder: (_, size, child) {
       if (_texture == null || size.isEmpty || _closed)
         return const SizedBox.expand();
-      return ClipRect(
-        child: FittedBox(
-          fit: fit,
-          child: SizedBox.fromSize(
-            size: size,
-            child: Texture(textureId: _texture!),
+      return LayoutBuilder(builder: (context, box) {
+        _reportViewPixels(size, box, fit, MediaQuery.devicePixelRatioOf(context));
+        return ClipRect(
+          child: FittedBox(
+            fit: fit,
+            child: SizedBox.fromSize(
+              size: size,
+              child: Texture(textureId: _texture!),
+            ),
           ),
-        ),
-      );
+        );
+      });
     },
   );
+
+  /// Physical pixels the fitted picture covers, already quantized. Android
+  /// rebuilds the producer Surface on every change, so a drag or a rotation
+  /// must not report each intermediate frame.
+  (int,int) _viewPixels = (0,0);
+  (int,int)? _viewNext;
+  Timer? _viewStable;
+
+  void _reportViewPixels(Size video,BoxConstraints box,BoxFit fit,double ratio) {
+    if (_closed || _direct.value != null || _texture == null) return;
+    if (!box.hasBoundedWidth || !box.hasBoundedHeight) return;
+    if (box.maxWidth <= 0 || box.maxHeight <= 0) return;
+    final fitted = applyBoxFit(fit,video,Size(box.maxWidth,box.maxHeight)).destination;
+    final dpr = ratio.isFinite && ratio > 0 ? ratio : 1.0;
+    final wide = (fitted.width * dpr) ~/ 64 * 64;
+    final tall = (fitted.height * dpr) ~/ 64 * 64;
+    if (wide < 64 || tall < 64) return;
+    final next = (wide,tall);
+    if (next == _viewPixels) {
+      _viewStable?.cancel();
+      _viewStable = null;
+      _viewNext = null;
+      return;
+    }
+    // Growing is immediate: the picture never gets softer by asking for more.
+    if (wide >= _viewPixels.$1 && tall >= _viewPixels.$2) {
+      _viewStable?.cancel();
+      _viewStable = null;
+      _viewNext = null;
+      _sendViewPixels(wide,tall);
+      return;
+    }
+    // Shrinking settles first. A floating player and the full surface share
+    // one decoder, and a Surface rebuilt per frame shows as a black flash.
+    if (_viewNext == next) return;
+    _viewNext = next;
+    _viewStable?.cancel();
+    _viewStable = Timer(const Duration(milliseconds:600),(){
+      _viewNext = null;
+      _viewStable = null;
+      if (!_closed) _sendViewPixels(next.$1,next.$2);
+    });
+  }
+
+  void _sendViewPixels(int wide,int tall) {
+    _viewPixels = (wide,tall);
+    final id = _texture;
+    if (id == null) return;
+    unawaited(_port.invokeMethod<void>('viewSize',{
+      'id':id,'width':wide,'height':tall,
+    }).catchError((Object _) {}));
+  }
 }
 
 /// Force hybrid composition so a real SurfaceView reaches the compositor.
