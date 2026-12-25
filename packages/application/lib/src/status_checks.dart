@@ -61,7 +61,22 @@ final class RoomStatusChecks {
     // checkLive accepts exactly one target, even on a provider that
     // also supports full-profile batches for ordinary refreshes.
     if (monitor && site is LiveCheckSource) return 1;
-    return site is AccountSnapshotSource?remaining:site is BatchStatusSource?20:1;
+    if (site is! BatchStatusSource) return 1;
+    return _batchSize(site) ?? (site is AccountSnapshotSource?remaining:20);
+  }
+
+  /// A provider may expose `int get maxFollowBatchSize` on its own type to
+  /// size its batch. Reading it optionally leaves every platform that does not
+  /// declare it on the existing rule, so this add-on changes no behaviour by
+  /// itself.
+  static int? _batchSize(BatchStatusSource site) {
+    try {
+      final size=(site as dynamic).maxFollowBatchSize;
+      if (size is int && size>1 && size<=20000) return size;
+    } catch (_) {
+      // A provider without the optional member keeps the existing rule.
+    }
+    return null;
   }
   bool supports(Room room)=>_sites.containsKey(room.id.source);
 

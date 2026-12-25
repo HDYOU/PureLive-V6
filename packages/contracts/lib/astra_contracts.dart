@@ -1267,6 +1267,10 @@ abstract interface class LiveCheckSource implements StatusSource {
 
 /// A partial map is permitted. Only entries keyed by their requested
 /// identity can be used without an individual lookup.
+///
+/// A source whose endpoint answers a whole account list at once may expose
+/// `int get maxFollowBatchSize` on its own type; a caller reads it optionally
+/// and keeps the conservative default when it is absent.
 abstract interface class BatchStatusSource implements StatusSource {
   Future<Map<RoomId, Room>> statusBatch(List<Room> rooms);
 }
