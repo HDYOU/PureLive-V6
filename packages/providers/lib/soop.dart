@@ -20,6 +20,10 @@ class Soop extends _DirectorySite implements VariantSource,AccountSnapshotSource
     return _firstLabel([if (translated is String) translated,row[key],fallback]);
   }
 
+  /// At most 2000 rooms per batch call; a longer selection is left to the
+  /// individual refreshes instead of being dropped.
+  int get maxFollowBatchSize => 2000;
+
   @override
   Future<Map<RoomId,Room>> statusBatch(List<Room> rooms) async {
     final auth=http;
