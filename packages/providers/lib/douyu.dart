@@ -575,6 +575,10 @@ class Douyu implements SharedRoomSource, BatchStatusSource, AreaSource, VariantS
     );
   }
 
+  /// At most 50 rooms per batch call; a longer selection is left to the
+  /// individual refreshes instead of being dropped.
+  int get maxFollowBatchSize => 50;
+
   @override
   Future<Map<RoomId, Room>> statusBatch(List<Room> cards) async {
     final selected = {
@@ -582,7 +586,7 @@ class Douyu implements SharedRoomSource, BatchStatusSource, AreaSource, VariantS
         if (r.id.source==id && DouyuAddress.number(r.id.value) &&
             r.id==r.chatRoom && !_numbers.containsKey(r.id)) r.id.value:r,
     };
-    if (selected.length < 2 || selected.length > 20) return {};
+    if (selected.length < 2 || selected.length > maxFollowBatchSize) return {};
     final transport = http;
     final public = transport is AccountContext ? transport.anonymous : transport;
     final response = jsonDecode(await public.read(
@@ -591,7 +595,7 @@ class Douyu implements SharedRoomSource, BatchStatusSource, AreaSource, VariantS
     ));
     if (response is! Json || _str(response['code']) != '0') return {};
     final rows = response['data'];
-    if (rows is! List || rows.length > 20) return {};
+    if (rows is! List || rows.length > maxFollowBatchSize) return {};
     final seen = <RoomId>{};
     final updates = <RoomId, Room>{};
     for (final row in rows.whereType<Json>()) {
