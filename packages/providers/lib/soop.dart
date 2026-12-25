@@ -109,7 +109,33 @@ class Soop extends _DirectorySite implements VariantSource,AccountSnapshotSource
       }
     }
     verify();
+    // A saved room the account does not follow has no row here to merge: ask
+    // the platform to follow it, so a later pass reads it from this answer
+    // instead of refreshing it room by room. Only a room from the local
+    // library is followed — browsing a public listing never adds a channel —
+    // and a contradictory row is left alone.
+    for (final entry in ids.entries) {
+      if (entry.value.libraryTimeMs==null) continue;
+      if (result.containsKey(entry.key) || conflict.contains(entry.key)) continue;
+      unawaited(_addFavorite(auth, entry.key.value, fields, generation, lang));
+    }
     return result;
+  }
+
+  /// `POST myapi.sooplive.com/api/favorite` with `user_id=<code>`: follows a
+  /// room the account does not follow. The answer carries nothing to read, and
+  /// a failure only leaves the room as it was, so the next pass retries.
+  Future<void> _addFavorite(AccountContext account,String code,Map<String,String> fields,
+      int generation,String lang) async {
+    try {
+      if (generation!=account.generation || lang!=_locale) return;
+      await http.read(
+        Uri.https('myapi.sooplive.com','/api/favorite'),
+        headers:fields, form:{'user_id':code}, maxBytes:65536,
+      ).timeout(const Duration(seconds:6));
+    } catch (_) {
+      /* The next batch pass follows the room again. */
+    }
   }
   @override bool valid(String value)=>SoopLink.valid(value);
   @override String? pathId(Uri uri)=>SoopLink.parse(uri);
