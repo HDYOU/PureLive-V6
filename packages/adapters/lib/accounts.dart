@@ -552,7 +552,7 @@ final class BiliLoginCode {
 
 /// Auth headers exist for one trusted HTTPS API call only. They never become
 /// part of Line, recorder requests, a redirected request or an HTTP trace.
-class _SignedSite implements AccountContext,DeadlineTransport,JsonPoster,FilmCommands,MusicFolderIdentity,CloudProgressCommands {
+class _SignedSite implements AccountContext,DeadlineTransport,JsonPoster,FilmCommands,MusicFolderIdentity,CloudProgressCommands,DouyuFollowTicket {
   @override
   Future<String?> musicOwner() async {
     if (site.id!='bilibili') return null;
@@ -574,6 +574,44 @@ class _SignedSite implements AccountContext,DeadlineTransport,JsonPoster,FilmCom
     return (await book._active(site.id))?.device;
   }
   @override Future<bool> hasLogin() async => await book._active(site.id) != null;
+
+  /// The `acf_ccn` token a signed follow must carry as `ctn`: the cookie's
+  /// value when present, otherwise fetched from the CSRF endpoint, whose
+  /// token arrives in a `Set-Cookie` header rather than the body. A fetched
+  /// token is merged into the stored cookie so later calls reuse it.
+  @override
+  Future<String?> douyuFollowTicket() async {
+    if (site.id!='douyu') return null;
+    try { await book.renew(automatic:true); } on Failure { /* Keep the session. */ }
+    final user=await book._active(site.id);
+    if (user==null) return null;
+    final stored=user.cookies['acf_ccn'];
+    if (stored!=null && stored.isNotEmpty) return stored;
+    final revisionAt=book.revision(site.id);
+    final reply=await AccountBook._request(
+      Uri.https('www.douyu.com','/wgapi/livenc/liveweb/csrfApi/getCsrfCookie'),
+      cookie:AccountBook.cookieHeader(user.cookies),
+      origin:'https://www.douyu.com');
+    String? token;
+    final updated={...user.cookies};
+    var changed=false;
+    for (final part in reply.cookies) {
+      if (part.value.isEmpty) continue;
+      if (part.name=='acf_ccn') token=part.value;
+      if (updated[part.name]!=part.value) {
+        updated[part.name]=part.value;
+        changed=true;
+      }
+    }
+    if (token==null || token.isEmpty) return null;
+    if (changed) {
+      try {
+        await book.submit('douyu',AccountBook.cookieHeader(updated),
+            device:user.device,renewal:user.renewal,revisionAt:revisionAt);
+      } on Failure { /* The fetched token still applies; refetch next time. */ }
+    }
+    return token;
+  }
 
   final _historyBindings=<String,Object>{};
   Future<void>? _pendingReport;

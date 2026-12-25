@@ -1327,6 +1327,14 @@ abstract interface class DouyuRoomPages {
   Future<String?> douyuRoomNumber(String name,{required bool redirectOnly});
 }
 
+/// The anti-forgery token a signed Douyu write needs as `ctn`. The value is a
+/// cookie the transport already holds, so only the transport can read it; a
+/// caller without it cannot follow a room on the user's behalf.
+abstract interface class DouyuFollowTicket {
+  /// The current `acf_ccn` cookie, or null when the account holds no token.
+  Future<String?> douyuFollowTicket();
+}
+
 /// Expand only known public short-link formats. The caller must still
 /// recognize the returned room on the intended platform.
 abstract interface class PublicRoomRedirects {

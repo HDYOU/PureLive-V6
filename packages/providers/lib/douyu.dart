@@ -617,7 +617,99 @@ class Douyu implements SharedRoomSource, BatchStatusSource, AreaSource, VariantS
       }
       updates[current.id] = _statusCard(current,status,row,batch:true);
     }
+    await _settleFollow(selected,updates);
     return updates;
+  }
+
+  /// Settles the rooms the hover answer left out with the account's follow
+  /// list, whose `videoLoop` names the replay state outright. A saved room the
+  /// list does not answer is followed again, without waiting for the result.
+  ///
+  /// Kept clear of [statusBatch]'s own body: another branch rewrites the head
+  /// of that method, and this add-on must never collide with it.
+  Future<void> _settleFollow(Map<String,Room> selected,Map<RoomId,Room> updates) async {
+    final transport=http;
+    if (transport is! AccountContext || !await transport.hasLogin()) return;
+    final missing=<String,Room>{
+      for (final entry in selected.entries)
+        if (!updates.containsKey(entry.value.id)) entry.key:entry.value,
+    };
+    if (missing.isEmpty) return;
+    Map<String,Json> answered;
+    try {
+      answered=await _followList();
+    } catch (_) {
+      // A missing follow answer keeps the hover's own results.
+      return;
+    }
+    final unseen=<String>[];
+    for (final entry in missing.entries) {
+      final row=answered[entry.key];
+      if (row==null) {
+        // Only a room the user already saved is followed: browsing a public
+        // listing never adds a channel to the account's follow list.
+        if (entry.value.libraryTimeMs!=null) unseen.add(entry.key);
+        continue;
+      }
+      final loop=_str(row['videoLoop']);
+      if (_str(row['show_status'])!='1' || loop.isEmpty) continue;
+      updates[entry.value.id]=_statusCard(
+          entry.value,loop=='1'?Broadcast.replay:Broadcast.live,
+          _hoverShape(row),batch:true);
+    }
+    for (final rid in unseen) {
+      unawaited(_follow(rid));
+    }
+  }
+
+  /// `wgapi/livenc/liveweb/follow/list`: the followed rooms of the signed
+  /// account, each with `videoLoop`. Keyed by rid; a failure throws.
+  Future<Map<String,Json>> _followList() async {
+    final root=jsonDecode(await http.read(
+      Uri.https(_host,'/wgapi/livenc/liveweb/follow/list',{
+        'page':'1','sort':'0','cid1':'0','fliterLive':'1',
+      }),
+      headers:_headers(),maxBytes:4*1024*1024,
+    ));
+    final data=root is Json?root['data']:null;
+    final list=data is Json?data['list']:null;
+    if (list is! List) throw const Failure(Problem.unavailable,'斗鱼关注列表暂不可用');
+    final result=<String,Json>{};
+    for (final row in list.whereType<Json>()) {
+      final rid=_str(row['room_id']);
+      if (DouyuAddress.number(rid)) result[rid]=row;
+    }
+    return result;
+  }
+
+  /// A follow-list row in the field names [_statusCard] reads for a batch.
+  static Json _hoverShape(Json row)=> {
+    'roomId':row['room_id'],
+    'showStatus':row['show_status'],
+    'videoLoop':row['videoLoop'],
+    'roomCover':row['room_src']??row['room_pic'],
+    'hot':row['online'],
+    'nickName':row['nickname'],
+    'roomName':row['room_name'],
+  };
+
+  /// `wgapi/livenc/liveweb/follow/add`: follows [rid]. Fire-and-forget, and
+  /// only when the account can produce its `ctn`; a failed write is ignored
+  /// because the batch refresh never depends on it.
+  Future<void> _follow(String rid) async {
+    final transport=http;
+    if (transport is! DouyuFollowTicket) return;
+    try {
+      final ticket=await (transport as DouyuFollowTicket).douyuFollowTicket();
+      if (ticket==null) return;
+      await http.read(
+        Uri.https(_host,'/wgapi/livenc/liveweb/follow/add'),
+        headers:{..._headers(),'Referer':'https://www.douyu.com/'},
+        form:{'rid':rid,'ctn':ticket},maxBytes:65536,
+      );
+    } catch (_) {
+      // Fire-and-forget: a failed follow never disturbs the batch refresh.
+    }
   }
 
   @override
