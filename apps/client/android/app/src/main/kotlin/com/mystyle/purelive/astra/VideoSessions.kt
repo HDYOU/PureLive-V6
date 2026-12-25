@@ -32,6 +32,13 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 
+/// A flutter texture is sampled once per frame while the video plays, so the
+/// producer only needs the pixels the player actually occupies. Headroom keeps
+/// bilinear scaling from visibly softening a fitted picture.
+private const val TEXTURE_HEADROOM = 1.25
+private const val MIN_TEXTURE_EDGE = 64
+private const val MAX_TEXTURE_EDGE = 4096
+
 @UnstableApi
 internal class VideoSessions(
     private val context: Context,
@@ -162,6 +169,10 @@ internal class VideoSessions(
                 "input" -> { result.success(target.inputRate());return }
                 "metrics" -> { result.success(target.metrics());return }
                 "fit" -> target.fit(call.argument<String>("fit") ?: "contain")
+                "viewSize" -> target.viewSize(
+                    call.argument<Number>("width")?.toInt() ?: 0,
+                    call.argument<Number>("height")?.toInt() ?: 0
+                )
                 "liveWindow" -> {
                     result.success(target.liveWindow(call.argument<Number>("epoch")?.toInt()))
                     return
@@ -639,6 +650,12 @@ internal class VideoSessions(
         private var planeAvailable = false
         private var textureTarget: android.view.Surface? = null
         private var resizingTexture = false
+        // Pixels the texture occupies on screen, as reported by the fitted
+        // layout. Zero keeps the source resolution, which is what a TV wall or
+        // a borrowed TextureView needs.
+        private var viewWidth = 0
+        private var viewHeight = 0
+        private var resizePending = false
         private var outputSince = android.os.SystemClock.elapsedRealtime()
         // TV normally uses Flutter's texture. A SurfaceView is optional and
         // can be replaced even while the same player continues to advance.
@@ -804,12 +821,68 @@ internal class VideoSessions(
             }
         }
 
+        /**
+         * Record the pixels the fitted layout actually shows. Called from Dart
+         * on every layout change, so the value is already quantized there and
+         * a ping-pong between a floating player and the full surface cannot
+         * rebuild the Surface on every frame. Only the texture path applies:
+         * a SurfaceView or a borrowed TextureView owns its own buffer size.
+         */
+        fun viewSize(width: Int, height: Int) {
+            if (ended || failed || direct || borrowed != null) return
+            val nextWidth = width.coerceIn(0, MAX_TEXTURE_EDGE)
+            val nextHeight = height.coerceIn(0, MAX_TEXTURE_EDGE)
+            if (nextWidth == viewWidth && nextHeight == viewHeight) return
+            viewWidth = nextWidth
+            viewHeight = nextHeight
+            if (!hasTexture) return
+            if (resizingTexture) {
+                resizePending = true
+                return
+            }
+            bindTexture()
+        }
+
+        /**
+         * Producer pixels: the visible area plus headroom, never above the
+         * source and never below a decodable edge. One scale drives both edges
+         * so the sampled picture keeps its aspect ratio even in a tiny window.
+         */
+        private fun producerSize(): Pair<Int, Int> {
+            if (width <= 1 || height <= 1) return width to height
+            if (viewWidth <= 1 || viewHeight <= 1) return width to height
+            val lowest = minOf(MIN_TEXTURE_EDGE.toDouble() / minOf(width, height), 1.0)
+            val wanted = minOf(viewWidth * TEXTURE_HEADROOM / width,
+                viewHeight * TEXTURE_HEADROOM / height)
+            val scale = wanted.coerceIn(lowest, 1.0)
+            if (scale >= 0.999) return width to height
+            return evenEdge(width * scale) to evenEdge(height * scale)
+        }
+
+        // Some decoders refuse odd buffer edges; 2 is the widest requirement.
+        private fun evenEdge(value: Double): Int {
+            val edge = (value.toInt() / 2) * 2
+            return edge.coerceIn(MIN_TEXTURE_EDGE, MAX_TEXTURE_EDGE)
+        }
+
         private fun bindTexture(creating: Boolean = false) {
             if (ended || failed || direct || borrowed != null || !hasTexture || resizingTexture) return
             resizingTexture = true
             try {
-                if (width > 1 && height > 1 && (texture.width != width || texture.height != height)) {
-                    texture.setSize(width, height)
+                val (producerWidth, producerHeight) = producerSize()
+                if (producerWidth > 1 && producerHeight > 1 &&
+                    (texture.width != producerWidth || texture.height != producerHeight)) {
+                    try {
+                        texture.setSize(producerWidth, producerHeight)
+                    } catch (_: RuntimeException) {
+                        // A device that refuses a downscaled producer keeps the
+                        // source size. Stop asking so the flash never repeats.
+                        if (producerWidth != width || producerHeight != height) {
+                            viewWidth = 0
+                            viewHeight = 0
+                            texture.setSize(width, height)
+                        }
+                    }
                 }
                 if (!hasTexture) return
                 // SurfaceProducer may change the backing Surface on resize
@@ -836,6 +909,12 @@ internal class VideoSessions(
                 emit("failure", PlaybackException.ERROR_CODE_DECODING_FAILED,"videoOutput")
             } finally {
                 resizingTexture = false
+                if (resizePending) {
+                    resizePending = false
+                    // A viewport change that arrived mid-resize still applies.
+                    // One retry is enough: producerSize() is stable by then.
+                    if (!ended && !failed && !direct && borrowed == null) bindTexture()
+                }
             }
         }
 
