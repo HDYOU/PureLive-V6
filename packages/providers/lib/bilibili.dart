@@ -317,6 +317,10 @@ final class Bilibili implements BatchStatusSource, AreaSource, VariantSource, Re
   static DateTime? _startFrom(Json row)=>
       _liveStart(row['live_start_time'])??_liveStart(row['live_time']);
 
+  /// At most 50 rooms per batch call; a longer selection is left to the
+  /// individual refreshes instead of being dropped.
+  int get maxFollowBatchSize => 50;
+
   @override
   Future<Map<RoomId, Room>> statusBatch(List<Room> cards) async {
     final uids = cards
@@ -328,7 +332,7 @@ final class Bilibili implements BatchStatusSource, AreaSource, VariantSource, Re
         .map((v) => v.userId)
         .toSet();
     final client = http;
-    if (uids.length < 2 || uids.length > 20 || client is! JsonPoster) return {};
+    if (uids.length < 2 || uids.length > maxFollowBatchSize || client is! JsonPoster) return {};
     final viewer=_playViewer;
     final raw = await (client as JsonPoster).postJson(
       Uri.https(_api, '/room/v1/Room/get_status_info_by_uids'),
@@ -342,7 +346,7 @@ final class Bilibili implements BatchStatusSource, AreaSource, VariantSource, Re
     if (code == -412 || code == -352)
       throw const Failure(Problem.throttled, '稍后再刷新');
     final rows = body['data'];
-    if (code != 0 || rows is! Json || rows.length > 20) return {};
+    if (code != 0 || rows is! Json || rows.length > maxFollowBatchSize) return {};
     final result = <RoomId, Room>{};
     for (final before in cards) {
       if (before.id.source != id || !uids.contains(before.userId)) continue;
