@@ -626,6 +626,10 @@ class Twitch extends _DirectorySite with _PagedDirectory,_PagedSearch,_Presenter
     return entry.owner;
   }
 
+  /// At most 35 rooms per batch call; a longer selection is left to the
+  /// individual refreshes instead of being dropped.
+  int get maxFollowBatchSize => 35;
+
   @override
   Future<Map<RoomId,Room>> statusBatch(List<Room> rooms) async {
     final selected=<RoomId,Room>{};
@@ -643,7 +647,7 @@ class Twitch extends _DirectorySite with _PagedDirectory,_PagedSearch,_Presenter
         conflicts.add(key);
       }
     }
-    if (selected.length < 2 || selected.length > 20) return {};
+    if (selected.length < 2 || selected.length > maxFollowBatchSize) return {};
     final version=_profileVersion;
     final users = await _users(selected.keys.map((k) => k.value.toLowerCase()).toList());
     if (version!=_profileVersion) throw const Failure(Problem.cancelled,'账号已更改，请刷新列表');
