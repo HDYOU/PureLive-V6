@@ -1830,18 +1830,28 @@ final class WebSockets with _GuestMessaging implements Sockets, ProtocolSockets,
       negotiated(url, protocols: const [],headers:headers);
   @override
   Future<Duplex> negotiated(Uri url, {required List<String> protocols, Map<String,String> headers = const {}}) async {
-    if (url.scheme != 'wss' || url.userInfo.isNotEmpty || url.host.isEmpty)
+    final secure=url.scheme=='wss';
+    // A plain `ws` edge is the documented fallback where the TLS port drops
+    // the upgrade after the ClientHello (SOOP). It never carries credentials:
+    // the account cookie only travels over TLS.
+    if (!secure && url.scheme!='ws' || url.userInfo.isNotEmpty || url.host.isEmpty)
       throw const Failure(Problem.malformed, '弹幕服务地址不合法');
+    final plain=secure ? headers : {
+      for (final entry in headers.entries)
+        if (entry.key.toLowerCase()!='cookie') entry.key: entry.value,
+    };
     final client=routed(settings);
     // A dedicated dart:io client can prepend its own UA to the site's
     // supplied value. The optional chat profile changes only this client.
-    if (plainUserAgent) client.userAgent=null;
+    // A site that spells its own `User-Agent` gets the same treatment: two
+    // UA lines make the SOOP chat edge stay silent (REG-SOOP-001).
+    if (plainUserAgent || headers.keys.any((key)=>key.toLowerCase()=='user-agent')) client.userAgent=null;
     WebSocket? acquired;
     try {
       final dial=WebSocket.connect(
         url.toString(),customClient:client,
         protocols:protocols.isEmpty ? null : protocols,
-        headers:headers,
+        headers:plain,
       );
       final socket=await dial.timeout(const Duration(seconds:10),onTimeout:() {
         // The upgrade may detach just as the HTTP client is closed.

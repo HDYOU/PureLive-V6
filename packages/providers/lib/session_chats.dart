@@ -314,6 +314,11 @@ class SoopChat extends _ProgrammeChat {
   final Soop site;
   final Sockets socket;
 
+  /// Which edge last answered: the TLS port by default, the plain one where
+  /// the network drops it. Session-wide, because the route, not the room,
+  /// decides it.
+  static bool _preferPlain = false;
+
   static String _endpoint(Json channel) {
     final domain = _str(channel['CHDOMAIN']).toLowerCase();
     if (RegExp(r'^[a-z0-9-]+\.(?:sooplive\.com|sooplive\.co\.kr|afreecatv\.com)$').hasMatch(domain)) return domain;
@@ -324,6 +329,18 @@ class SoopChat extends _ProgrammeChat {
     final hex = parts.map((n) => n!.toRadixString(16).padLeft(2,'0')).join();
     return 'chat-' + hex + '.sooplive.com';
   }
+
+  // The chat edges compare the handshake's header names as the platform's own
+  // client spells them (`User-Agent`, `Sec-Fetch-Dest`); a lower-cased
+  // `user-agent` gets no answer (REG-SOOP-001). Restore the spelling before
+  // the upgrade leaves this app.
+  static String _headerName(String name) => name
+      .split('-')
+      .map((word) => word.isEmpty ? word : word[0].toUpperCase() + word.substring(1).toLowerCase())
+      .join('-');
+  static Map<String,String> _handshake(Map<String,String> headers) => {
+    for (final entry in headers.entries) _headerName(entry.key): entry.value,
+  };
 
   @override
   Stream<ChatEvent> _listenBound(RoomId id,ChatBroadcast? expected) {
@@ -343,15 +360,37 @@ class SoopChat extends _ProgrammeChat {
           throw const Failure(Problem.unavailable,'场次未开通公开聊天');
         }
         ensureSubscribed();
-        final target = Uri(scheme:'wss',host:_endpoint(channel),port:port+1,
-            pathSegments:['Websocket',id.value]);
+        final host = _endpoint(channel);
+        final headers = _handshake(site.headers);
         // The edge reads the handshake's field names as its own client spells
-        // them, so ask for the request to be written by this app instead of
-        // dart:io, which lower-cases it and is then left without an answer
-        // (REG-SOOP-003).
-        if (dialer is ExactSockets)
-          return (dialer as ExactSockets).exact(target,protocols:const ['chat'],headers:site.headers);
-        return dialer.negotiated(target,protocols:const ['chat'],headers:site.headers);
+        // them, and `dart:io` lower-cases the request it writes, so such an
+        // upgrade is left pending until the timeout (REG-SOOP-003). `exact`
+        // writes the request here instead; anything else keeps the old path.
+        final exact = dialer is ExactSockets ? dialer as ExactSockets : null;
+        Future<Duplex> dial(bool plain) {
+          final target = Uri(scheme:plain?'ws':'wss',host:host,port:plain?port:port+1,
+              pathSegments:['Websocket',id.value]);
+          if (exact!=null) return exact.exact(target,protocols:const ['chat'],headers:headers);
+          return dialer.negotiated(target,protocols:const ['chat'],headers:headers);
+        }
+        // The page's own edge is the TLS port (`CHPT + 1`). Some networks drop
+        // it right after the ClientHello (REG-SOOP-002) while the plain port
+        // answers; `negotiated` strips the account cookie from a plain one.
+        // Remember whichever answered, so such a network does not pay the
+        // ten-second TLS handshake on every reconnect.
+        Object? first;
+        for (final plain in _preferPlain ? const [true,false] : const [false,true]) {
+          try {
+            final wire = await dial(plain);
+            _preferPlain = plain;
+            return wire;
+          } catch (error) {
+            if (error is Failure && error.kind == Problem.cancelled) rethrow;
+            first ??= error;
+            ensureSubscribed();
+          }
+        }
+        throw first!;
       },
       start:(wire) => wire.sendText('\x1b\t000100000600\f\f\f16\f'),
       after:const Duration(milliseconds:200),
@@ -360,10 +399,11 @@ class SoopChat extends _ProgrammeChat {
         wire.sendText('\x1b\t0002' + length + '00\f' + room + '\f\f\f\f\f');
       },
       interval:const Duration(seconds:20),
-      tick:(wire) {
-        if (!joined) throw const Failure(Problem.transport,'未收到 SOOP 的进房确认');
-        wire.sendText('\x1b\t000000000100\f');
-      },
+      // The platform's own client has no join timer: a room where nobody has
+      // spoken yet must keep its socket instead of reconnecting every 20 s.
+      // The silent deadline below still replaces a socket that never answers.
+      silent:const Duration(seconds:90),
+      tick:(wire) => wire.sendText('\x1b\t000000000100\f'),
       binary:(wire,bytes) sync* {
         int pos = 0;
         while (bytes.length - pos >= 14 && bytes[pos] == 27 && bytes[pos+1] == 9) {
