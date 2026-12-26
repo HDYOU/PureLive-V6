@@ -46,6 +46,7 @@ part 'tv_archive.dart';
 part 'history_store.dart';
 part 'interactions.dart';
 part 'translation_secrets.dart';
+part 'exact_websocket.dart';
 
 class WebTransport with _PublicStreams, _DouyuCatalogueTransport implements DeadlineTransport, JsonPoster, PublicBinaryPoster, PublicBytes, PublicRoomRedirects {
   WebTransport({this.settings,this.directoryRetry,this.siteRequest});
@@ -1819,7 +1820,7 @@ extension ProgrammeStore on RoomStore {
       this._stationProgrammes(scope,channel,aliases);
 }
 
-final class WebSockets with _GuestMessaging implements Sockets, ProtocolSockets, ChatDiagnostics {
+final class WebSockets with _GuestMessaging implements Sockets, ProtocolSockets, ExactSockets, ChatDiagnostics {
   WebSockets({this.settings,this.plainUserAgent=false});
   final bool plainUserAgent;
   @override
@@ -1860,7 +1861,7 @@ final class WebSockets with _GuestMessaging implements Sockets, ProtocolSockets,
       final journal=settings;
       final opened=DateTime.now();
       final label=url.host+':'+url.port.toString()+url.path;
-      journal?.recordEvent(SystemEvent.chatUpgrade,detail:label);
+       journal?.recordEvent(SystemEvent.chatUpgrade,detail:label);
       return _Connection(socket,url==Uri.parse('wss://irc-ws.chat.twitch.tv/'),onFirstFrame:() {
         journal?.recordEvent(SystemEvent.chatFirstFrame,
             detail:label+' '+(DateTime.now().difference(opened).inMilliseconds/1000).toStringAsFixed(1)+'s');
@@ -1876,6 +1877,41 @@ final class WebSockets with _GuestMessaging implements Sockets, ProtocolSockets,
     } finally {
       // A successful WebSocket handshake detaches the underlying socket.
       client.close(force:true);
+    }
+  }
+
+  // SOOP's and YY's chat edges answer only a handshake whose field names are
+  // spelled as their own client spells them. `dart:io` lower-cases the request
+  // it writes, and such an edge then leaves the upgrade pending until the
+  // connect timeout, which looks like a closed port (REG-SOOP-003). Writing
+  // the request here keeps the spelling.
+  @override
+  Future<Duplex> exact(Uri url, {required List<String> protocols, Map<String,String> headers = const {}}) async {
+    final secure=url.scheme=='wss';
+    if (!secure && url.scheme!='ws' || url.userInfo.isNotEmpty || url.host.isEmpty)
+      throw const Failure(Problem.malformed, '弹幕服务地址不合法');
+    // A plain `ws` edge never carries credentials: the account cookie only
+    // travels over TLS.
+    final plain=secure ? headers : {
+      for (final entry in headers.entries)
+        if (entry.key.toLowerCase()!='cookie') entry.key: entry.value,
+    };
+    final journal=settings;
+    final opened=DateTime.now();
+    final label=url.host+':'+url.port.toString()+url.path;
+    try {
+      final wire=await ExactDuplex.connect(url,headers:plain,protocols:protocols,
+          timeout:const Duration(seconds:10),onFirstFrame:() {
+        journal?.recordEvent(SystemEvent.chatFirstFrame,
+            detail:label+' '+(DateTime.now().difference(opened).inMilliseconds/1000).toStringAsFixed(1)+'s');
+      });
+      journal?.recordEvent(SystemEvent.chat);
+      journal?.recordEvent(SystemEvent.chatUpgrade,detail:label);
+      return wire;
+    } catch (error) {
+      journal?.recordEvent(SystemEvent.chatError,
+          detail:label+(error is TimeoutException?' timeout':' failed'));
+      rethrow;
     }
   }
 

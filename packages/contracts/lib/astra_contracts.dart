@@ -2713,6 +2713,15 @@ abstract interface class ChatDiagnostics {
   void noteChat(SystemEvent event, String detail);
 }
 
+/// An edge that reads the opening handshake's field names as the platform's
+/// own client spells them (SOOP, YY). `dart:io` lower-cases the request it
+/// writes, and such an edge answers that with silence until the connect
+/// timeout, so a site served by one asks for the handshake to be written by
+/// this app instead. Sites that do not implement it keep using [Sockets].
+abstract interface class ExactSockets {
+  Future<Duplex> exact(Uri url, {required List<String> protocols, Map<String,String> headers});
+}
+
 abstract interface class Sockets {
   Future<Duplex> dial(Uri url, {Map<String, String> headers});
   List<int> inflate(List<int> compressed, {required int maxBytes});

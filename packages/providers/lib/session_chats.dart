@@ -355,10 +355,18 @@ class SoopChat extends _ProgrammeChat {
             // Diagnostics never delay a room.
           }
         }
-        return dialer.negotiated(
-          Uri(scheme:'wss',host:host,port:port+1,pathSegments:['Websocket',id.value]),
-          protocols:const ['chat'],headers:site.headers,
-        );
+        // Sending the upgrade request ourselves is the only way the edge sees
+        // the field names spelled as its own client spells them; `dart:io`
+        // lower-cases them and is then left without an answer (REG-SOOP-003).
+        // The page's own edge is the TLS port (`CHPT + 1`).
+        final exact = dialer is ExactSockets ? dialer as ExactSockets : null;
+        Future<Duplex> dial(bool plain) {
+          final target = Uri(scheme:plain?'ws':'wss',host:host,port:plain?port:port+1,
+              pathSegments:['Websocket',id.value]);
+          if (exact!=null) return exact.exact(target,protocols:const ['chat'],headers:site.headers);
+          return dialer.negotiated(target,protocols:const ['chat'],headers:site.headers);
+        }
+        return dial(false);
       },
       start:(wire) => wire.sendText('\x1b\t000100000600\f\f\f16\f'),
       after:const Duration(milliseconds:200),

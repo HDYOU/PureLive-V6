@@ -226,9 +226,17 @@ class YyChat extends _ProgrammeChat {
         }
         final guest = _visitorUuid();
         visit = _YyVisit(top,sub,guest);
-        return socket.dial(Uri(scheme:'wss',host:'h5-sinchl.yy.com',path:'/websocket',
-          queryParameters:{'appid':'yymwebh5','version':'3.2.10','uuid':guest}),
-          headers:{'Origin':'https://www.yy.com','User-Agent':site.headers['User-Agent']!});
+        final target = Uri(scheme:'wss',host:'h5-sinchl.yy.com',path:'/websocket',
+          queryParameters:{'appid':'yymwebh5','version':'3.2.10','uuid':guest});
+        final headers = <String,String>{
+          'Origin':'https://www.yy.com','User-Agent':site.headers['User-Agent']!,
+        };
+        // YY's edge, like SOOP's, answers only the handshake spelled as its
+        // own client spells it; dart:io lower-cases it and the upgrade then
+        // stays pending until the timeout (REG-SOOP-003).
+        if (socket is ExactSockets)
+          return (socket as ExactSockets).exact(target,protocols:const [],headers:headers);
+        return socket.dial(target,headers:headers);
       },
       start:(s) => s.write(visit.enter()),
       silence:const Duration(seconds:45),interval:const Duration(seconds:5),
