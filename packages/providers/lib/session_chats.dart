@@ -338,22 +338,21 @@ class SoopChat extends _ProgrammeChat {
       .split('-')
       .map((word) => word.isEmpty ? word : word[0].toUpperCase() + word.substring(1).toLowerCase())
       .join('-');
-  static Map<String,String> _handshake(Map<String,String> headers) => {
-    for (final entry in headers.entries) _headerName(entry.key): entry.value,
-    // 3.x's API headers, as the platform's own client sends them. The chat
-    // edge answers that shape only; its Origin is the Korean play host the
-    // web player uses, not the `.com` page the API requests carry. The data
-    // headers and the language tag are the ones that client writes, fixed:
-    // the chat edge never needed the interface language.
-    'Accept': '*/*',
-    'Accept-Encoding': 'gzip',
-    'Accept-Language': 'zh-CN,zh;q=0.9',
-    'Origin': 'https://play.sooplive.co.kr',
-    'Referer': 'https://www.sooplive.com/',
-    'Sec-Fetch-Dest': 'empty',
-    'Sec-Fetch-Mode': 'cors',
-    'Sec-Fetch-Site': 'same-site',
-  };
+  // The shape the play page's own upgrade carries (`play.sooplive.com`, TLS
+  // port): Origin is that same play host, the room page is the referer, and
+  // the page sends no fetch metadata, so neither do we. The data headers and
+  // the language tag are fixed, as that client writes them.
+  static Map<String,String> _handshake(String home,String room,String bno,Map<String,String> headers) {
+    final play = 'https://' + home;
+    return {
+      for (final entry in headers.entries) _headerName(entry.key): entry.value,
+      'Accept': '*/*',
+      'Accept-Encoding': 'gzip',
+      'Accept-Language': 'zh-CN,zh;q=0.9',
+      'Origin': play,
+      'Referer': bno.isEmpty ? play + '/' + room : play + '/' + room + '/' + bno,
+    };
+  }
 
   @override
   Stream<ChatEvent> _listenBound(RoomId id,ChatBroadcast? expected) {
@@ -374,7 +373,7 @@ class SoopChat extends _ProgrammeChat {
         }
         ensureSubscribed();
         final host = _endpoint(channel);
-        final headers = _handshake(site.headers);
+        final headers = _handshake(site.home,id.value,_str(channel['BNO']),site.headers);
         // The edge reads the handshake's field names as its own client spells
         // them, and `dart:io` lower-cases the request it writes, so such an
         // upgrade is left pending until the timeout (REG-SOOP-003). `exact`
