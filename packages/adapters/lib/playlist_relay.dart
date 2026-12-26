@@ -25,6 +25,20 @@ part 'rewind_segments.dart';
 part 'rewind_fragment.dart';
 part 'rewind_flv.dart';
 
+/// Sites whose media playlist is a short sliding window that the player can
+/// outrun: the relay keeps the retained window and prefetches by sequence,
+/// so a reader one segment behind still finds the part it asked for.
+const _sequenceWindowSites={'soop','twitch','youtube','royal','stripchat'};
+
+/// Segments kept behind the upstream window, per site. The overseas sites
+/// live on the stock 12; the two short-window sites ask for double, because
+/// their CDN lists about three 2 s parts and drops them as it rolls.
+const _retainedWindows={'royal':24,'stripchat':24};
+
+/// One place for both tables, so a site that gets the sequence window also
+/// gets its depth instead of silently falling back to the default.
+int _retainedWindowFor(String site) => _retainedWindows[site] ?? 12;
+
 /// Expose only provider-approved resources on a private loopback port.
 /// Player and recorder see opaque handles rather than upstream credentials.
 final class LocalHls implements PlaylistRelay {
@@ -117,11 +131,12 @@ final class LocalHls implements PlaylistRelay {
       // sequence spaces. Let the native decoder retain its own live buffer.
       final spool=mib!=null && root!=null && pair==null ? _SegmentStore(root,mib) : null;
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4,0);
-      final parallel=!flv && (guest!=null || const {'soop','twitch','youtube'}.contains(site));
+      final parallel=!flv && (guest!=null || _sequenceWindowSites.contains(site));
       if (pipe) return _FlvPipe(server,line,accepts,settings);
       return _LocalHls(server,line.uri,accepts,(_)=>line.headers,settings,
           youtubeEdges:site=='youtube' && guest==null,
-          parallel:parallel,guest:guest,ahead:!parallel && !flv && pair==null,store:spool,flv:flv,pair:pair,
+          parallel:parallel,window:_retainedWindowFor(site),
+          guest:guest,ahead:!parallel && !flv && pair==null,store:spool,flv:flv,pair:pair,
           refresh:line.validity==null || pair!=null?null:_RelayRefresh(line));
     } on SocketException {
       return null;
@@ -321,13 +336,16 @@ final class _DirectLiveHls extends _LocalHls implements DirectLivePlaylist {
 }
 
 final class _LocalHls implements ObservableLocalPlaylist, RollingPlaylist, RefreshablePlaylist, LiveReadControl, SelectablePlaylist {
-  _LocalHls(this._server, this._master, this._accepts, this._headers,this.settings,{this.youtubeEdges=false,bool parallel=false,bool ahead=false,this.store,bool flv=false,this.refresh,this.pair,this.packets,this.guest}) {
+  _LocalHls(this._server, this._master, this._accepts, this._headers,this.settings,{this.youtubeEdges=false,bool parallel=false,this.window=12,bool ahead=false,this.store,bool flv=false,this.refresh,this.pair,this.packets,this.guest}) {
     if(flv) _flv=_FlvWindow(this);
-    if (parallel) _live = _LiveAhead(this);
+    if (parallel) _live = _LiveAhead(this, window);
     if (ahead) _ahead = _LookAhead(this);
     _server.idleTimeout = const Duration(seconds:30);
     _server.listen(_serve, onError:(Object _) => unawaited(close()));
   }
+  /// Segments the prefetch window keeps behind the upstream window. Short
+  /// window sites pass more than the default (see [_retainedWindowFor]).
+  final int window;
   @override
   bool get fragmentedFlv => _flv!=null;
   HlsSegmentObserver? _observer;

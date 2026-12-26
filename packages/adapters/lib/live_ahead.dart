@@ -6,8 +6,12 @@ typedef _PlaybackDemand=({Uri uri,_PlaybackTrack? track,int? version,int? number
 /// media playlist can begin on its first real segment request, before
 /// short windows roll past the decoder. Never prefetch on a manifest alone.
 final class _LiveAhead {
-  _LiveAhead(this.owner);
+  _LiveAhead(this.owner,this.window);
   final _LocalHls owner;
+  /// Segments kept listed behind the upstream window; the site decides it
+  /// (`_retainedWindowFor`), because a three-part CDN window needs more room
+  /// than a long one.
+  final int window;
   static const parallelism=3;
   final _tracks=<Uri,_PlaybackTrack>{};
   final _demand=<Uri,int>{};
@@ -29,7 +33,7 @@ final class _LiveAhead {
         if (oldest==null) return rewritten;
         _tracks.remove(oldest)?.clear();
       }
-      track=_PlaybackTrack(this);
+      track=_PlaybackTrack(this,window);
     }
     _tracks[key]=track;
     return track.serve(source,page,rewritten);
@@ -96,9 +100,11 @@ final class _LiveAhead {
 }
 
 final class _PlaybackTrack {
-  _PlaybackTrack(this.session);
+  _PlaybackTrack(this.session,this.window);
   final _LiveAhead session;
-  static const _window=12;
+  /// Retained window: how many segments may stay listed behind the upstream
+  /// window. Passed down from the site, never larger than the relay keeps.
+  final int window;
   final _pieces=<int,_AheadItem>{};
   final _numbers=<Uri,int>{};
   final _reads=<int,_AheadRead>{};
@@ -106,6 +112,8 @@ final class _PlaybackTrack {
   _AheadPage? _latest;
   Uri? _source;
   int? _next;
+  /// The media sequence last handed to the player; backfill may not go below it.
+  int? _served;
   Timer? _timer;
   _AheadRead? _poll;
   int _playerLast=-1;
@@ -132,6 +140,7 @@ final class _PlaybackTrack {
     _poll?.cancel();
     _poll=null;
     _next=null;
+    _served=null;
     _missed=0;
     for (final task in _reads.values) { task.cancel(); }
     _reads.clear();
@@ -156,7 +165,7 @@ final class _PlaybackTrack {
   void _merge(_AheadPage page) {
     final prior=_latest;
     if (prior!=null && !page.joins(prior)) clear();
-    final floor=page.first-_window;
+    final floor=page.first-window;
     for (final n in _pieces.keys.toList()) {
       // A poll may roll past a segment while the player is reading it.
       // Retain its sequence until delivery and let pending reads finish.
@@ -201,11 +210,17 @@ final class _PlaybackTrack {
   }
 
   String _extend(_AheadPage page,String text) {
-    final floor=max(_retainFrom(_next!),page.first-_window);
+    final floor=max(_retainFrom(_next!),page.first-window);
     var at=page.first;
     while (at>floor && _pieces.containsKey(at-1) && _reads[at-1]?.cached!=null) {
       at--;
     }
+    // Never hand the player a media sequence below the last one it was given.
+    // A reader decides whether a playlist moved by comparing that number (and
+    // the segment count), so a window that rewinds it looks unchanged and the
+    // reload eventually fails as a stuck playlist.
+    final prior=_served;
+    if (prior!=null && at<prior) at=prior;
     if (at==page.first) return text;
     final seq=RegExp(r'^#EXT-X-MEDIA-SEQUENCE:\s*\d+\s*$',multiLine:true).firstMatch(text);
     final first=RegExp(r'^#(?:EXTINF|EXT-X-PROGRAM-DATE-TIME):',multiLine:true).firstMatch(text);
@@ -218,8 +233,10 @@ final class _PlaybackTrack {
       extra.writeln(session.owner._alias(part.uri, reuseMedia: true,
           fallback:session.owner._segmentSuffix(page.init!=null)));
     }
-    return text.replaceRange(first.start,first.start,extra.toString())
+    final served=text.replaceRange(first.start,first.start,extra.toString())
         .replaceRange(seq.start,seq.end,'#EXT-X-MEDIA-SEQUENCE:'+at.toString());
+    _served=at;
+    return served;
   }
 
   Future<_Piece?> take(Uri uri,_ProgressiveRead forward) async {
@@ -314,12 +331,12 @@ final class _PlaybackTrack {
 
   bool _startOne() {
     final next=_next;
-    if (!selected || next==null || _idle || _reads.length>=_window) return false;
+    if (!selected || next==null || _idle || _reads.length>=window) return false;
     // A decoder can request N+1 before it drains N's loopback response.
     // Completed bodies still being served do not use an upstream slot.
     // Skip those for scheduling only. Delivery still advances _next.
     var first=next;
-    var end=next+_window;
+    var end=next+window;
     if (_sequential) {
       // Two outstanding player reads already occupy the fixed stream's
       // upstream budget. Do not add another one just because of a jump.
