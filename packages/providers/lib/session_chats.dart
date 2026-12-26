@@ -343,10 +343,15 @@ class SoopChat extends _ProgrammeChat {
           throw const Failure(Problem.unavailable,'场次未开通公开聊天');
         }
         ensureSubscribed();
-        return dialer.negotiated(
-          Uri(scheme:'wss',host:_endpoint(channel),port:port+1,pathSegments:['Websocket',id.value]),
-          protocols:const ['chat'],headers:site.headers,
-        );
+        final target = Uri(scheme:'wss',host:_endpoint(channel),port:port+1,
+            pathSegments:['Websocket',id.value]);
+        // The edge reads the handshake's field names as its own client spells
+        // them, so ask for the request to be written by this app instead of
+        // dart:io, which lower-cases it and is then left without an answer
+        // (REG-SOOP-003).
+        if (dialer is ExactSockets)
+          return (dialer as ExactSockets).exact(target,protocols:const ['chat'],headers:site.headers);
+        return dialer.negotiated(target,protocols:const ['chat'],headers:site.headers);
       },
       start:(wire) => wire.sendText('\x1b\t000100000600\f\f\f16\f'),
       after:const Duration(milliseconds:200),
