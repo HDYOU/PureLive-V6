@@ -359,7 +359,6 @@ class SoopChat extends _ProgrammeChat {
           Uri(scheme:'wss',host:host,port:port+1,pathSegments:['Websocket',id.value]),
           protocols:const ['chat'],headers:site.headers,
         );
-        );
       },
       start:(wire) => wire.sendText('\x1b\t000100000600\f\f\f16\f'),
       after:const Duration(milliseconds:200),

@@ -1865,9 +1865,13 @@ final class WebSockets with _GuestMessaging implements Sockets, ProtocolSockets,
         journal?.recordEvent(SystemEvent.chatFirstFrame,
             detail:label+' '+(DateTime.now().difference(opened).inMilliseconds/1000).toStringAsFixed(1)+'s');
       });
-    } catch (_) {
+    } catch (error) {
       if (acquired!=null) acquired.close().ignore();
-      settings?.recordEvent(SystemEvent.chatError);
+      // Which link failed and how: a timeout means the edge took the upgrade
+      // and never answered, `failed` means it never got that far.
+      settings?.recordEvent(SystemEvent.chatError,
+          detail:url.host+':'+url.port.toString()+url.path+
+              (error is TimeoutException?' timeout':' failed'));
       rethrow;
     } finally {
       // A successful WebSocket handshake detaches the underlying socket.

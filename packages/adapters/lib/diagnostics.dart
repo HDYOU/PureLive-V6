@@ -69,12 +69,14 @@ mixin _SystemJournal implements LocalDiagnostics {
   }
 
   /// A chat note is a few fixed tokens (`chatno=703 port=8000`). Anything
-  /// outside that alphabet, or longer, is dropped rather than stored.
+  /// outside that alphabet, or longer, is dropped rather than stored. `=` and
+  /// `&` are part of the alphabet: the note is written as `key=value` pairs,
+  /// and rejecting them silently dropped every chat self-check line.
   static String? _detail(String? raw) {
     if (raw==null) return null;
     final text=raw.trim();
     if (text.isEmpty || text.length>120) return null;
-    return RegExp(r'^[A-Za-z0-9 ._:/-]+$').hasMatch(text)?text:null;
+    return RegExp(r'^[A-Za-z0-9 ._:=/&-]+$').hasMatch(text)?text:null;
   }
 
   void report(SystemEvent event,{int? status,PlaybackReport? playback,String? detail}) {
