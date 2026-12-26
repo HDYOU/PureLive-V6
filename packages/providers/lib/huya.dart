@@ -310,7 +310,7 @@ final class Huya implements StatusSource, AreaSource, VariantSource, PreferredPl
         final uri=_requestFormat(playback,rate,requested);
         final named=uri.queryParameters['codec'];
         lines.putIfAbsent(uri,()=>Line(uri,validity:grant?.validity(uri) ?? _MediaDeadlines.of('huya',uri,format:format),
-          headers:grant==null?headers:liveHeaders,quality:tiers[chosen]??'自动',label:format+' · '+cdn,
+          headers:liveHeaders,quality:tiers[chosen]??'自动',label:format+' · '+cdn,
           qualityId:chosen,formatId:format,
           routeId:cdn.isEmpty?null:[cdn,format,'web',
             named=='265'?'hevc':named=='264'?'avc':'unknown'].join('|'),
