@@ -552,7 +552,11 @@ class _FlightText {
     if (boxes == null) return;
     for (var i=0; i < boxes.length && i < _held.length; i++) {
       final (clip,code) = _held[i];
-      final rect = boxes[i].toRect().shift(offset);
+      // toRect() followed by shift() built two rects per inline image every
+      // frame. Compose the shifted bounds directly instead.
+      final box = boxes[i];
+      final rect = Rect.fromLTRB(box.left+offset.dx,box.top+offset.dy,
+          box.right+offset.dx,box.bottom+offset.dy);
       final image = clip.at(motion ? now.inMilliseconds : 0);
       if (i==_painted.length) {
         _painted.add(image);
