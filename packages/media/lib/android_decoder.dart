@@ -273,22 +273,32 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
       if (call.method == 'completed') instance._done.add(null);
       if (call.method == 'failure') {
         final code = data['code'] as int;
-        final kind = code >= 2000 && code < 3000
+        // Media3's behind-live-window code is a timing slip on a sliding
+        // playlist, not a decoder verdict: the window was re-read twice and
+        // the segment was still gone. Classifying it by number keeps it out
+        // of the decoder bucket even when the native side only forwards the
+        // bare code.
+        final slipped = code == 1002;
+        final kind = slipped || code >= 2000 && code < 3000
             ? Problem.transport
             : Problem.decoder;
         // Carry the stage into the journal as well: without it 4001, 4003 and
         // every 2xxx transport failure land on the row as one unknown code.
-        final stage = code == 4001
-            ? PlaybackCode.decoderRuntime
-            : code == 4003
-                ? PlaybackCode.decoderInit
-                : kind == Problem.transport
-                    ? PlaybackCode.transport
-                    : PlaybackCode.unknown;
+        final stage = slipped
+            ? PlaybackCode.liveWindow
+            : code == 4001
+                ? PlaybackCode.decoderRuntime
+                : code == 4003
+                    ? PlaybackCode.decoderInit
+                    : kind == Problem.transport
+                        ? PlaybackCode.transport
+                        : PlaybackCode.unknown;
         final detail=data['reason'];
-        instance._failed.add(Failure(kind, detail is String && detail.isNotEmpty
-            ? '播放失败（$code · $detail），请重试或切换线路'
-            : '播放失败（$code），请重试或切换线路',playbackCode:stage));
+        instance._failed.add(Failure(kind, slipped
+            ? '播放落后于直播窗口（$code），请重试或切换线路'
+            : detail is String && detail.isNotEmpty
+                ? '播放失败（$code · $detail），请重试或切换线路'
+                : '播放失败（$code），请重试或切换线路',playbackCode:stage));
       }
     });
   }

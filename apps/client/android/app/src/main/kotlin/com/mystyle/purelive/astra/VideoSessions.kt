@@ -514,6 +514,19 @@ internal class VideoSessions(
         }
         private var resyncCount = 0
         private var awaitingLiveReset = false
+        // A sliding live playlist can be as short as three 2 s segments. The
+        // stock "three target durations" offset would then put the start
+        // position on the oldest segment, so the first stall pushes playback
+        // out of the window (Media3 1002). Ask for one duration behind the
+        // edge and let the renderer nudge the clock to hold that distance.
+        private val liveEdge = MediaItem.LiveConfiguration.Builder()
+            .setTargetOffsetMs(2_000)
+            .setMinPlaybackSpeed(0.97f)
+            .setMaxPlaybackSpeed(1.03f)
+            .build()
+        // The live item is kept so a behind-live-window recovery can drop the
+        // expired timeline and read the playlist again.
+        private var liveItem: MediaItem? = null
         private var boost: LoudnessEnhancer? = null
         private var volume = 100.0
         private val timer = Handler(Looper.getMainLooper())
@@ -1098,7 +1111,12 @@ internal class VideoSessions(
             if (uri.scheme == "http" && uri.host == "127.0.0.1" && uri.port > 0 &&
                 uri.pathSegments.size == 2 && uri.lastPathSegment == "master.m3u8") archiveBase = uri
             val media = MediaItem.Builder().setUri(uri)
-            if (call.argument<Boolean>("hls") == true) media.setMimeType(MimeTypes.APPLICATION_M3U8)
+            if (call.argument<Boolean>("hls") == true) {
+                media.setMimeType(MimeTypes.APPLICATION_M3U8)
+                // HLS only: a progressive or datagram item has no live window
+                // to keep a distance from.
+                media.setLiveConfiguration(liveEdge)
+            }
             val sound = call.argument<String>("audioFile")?.let { Uri.parse(it) }
             if (sound != null) {
                 require(!audioOnly && !detectVoice && sound != uri && listOf(uri, sound).all {
@@ -1138,7 +1156,13 @@ internal class VideoSessions(
                             "hevcFlv " + (it.javaClass.simpleName + ": " + it.message).take(160))
                         return
                     }
-                else sourceFactory.createMediaSource(media.build())
+                else {
+                    val item = media.build()
+                    // Only a sliding HLS window can leave a segment behind;
+                    // keep the item so recovery can re-read the playlist.
+                    if (!hevcFlvMode && call.argument<Boolean>("hls") == true) liveItem = item
+                    sourceFactory.createMediaSource(item)
+                }
                 val position = call.argument<Number>("broadcastStartMs")?.toLong()
                 if (position != null) {
                     require(position in 0L..604800000L && uri.scheme in setOf("http", "https"))
@@ -1300,7 +1324,19 @@ internal class VideoSessions(
             if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && resyncCount < 2) {
                 resyncCount++
                 awaitingLiveReset = true
-                player.seekToDefaultPosition()
+                // The segment the loader wanted is already outside the window.
+                // Seeking inside the expired timeline would target that same
+                // part again, so drop the timeline and read the playlist anew;
+                // the replacement starts at the current edge.
+                val item = liveItem
+                val source = item?.let {
+                    runCatching { sourceFactory.createMediaSource(it) }.getOrNull()
+                }
+                if (source != null) {
+                    player.setMediaSource(source)
+                } else {
+                    player.seekToDefaultPosition()
+                }
                 player.prepare()
             } else {
                 // Name the failing stage so the player can tell a container
@@ -1345,6 +1381,10 @@ internal class VideoSessions(
                 PlaybackException.ERROR_CODE_DECODING_FAILED -> "decoderRuntime"
                 PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
                 PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED -> "audioOutput"
+                // Reached only after the resync budget is spent, but the code
+                // itself is a live-window slip, not a decoder verdict. Naming
+                // it keeps the failure out of the generic bucket.
+                PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> "liveWindow"
                 else -> "native"
             }
             emit("failure", error.errorCode, fault)
