@@ -217,7 +217,8 @@ class _ReportsState extends State<_Reports> {
           '  '+row.event.level.label+'  '+row.event.title+
           // Playback codes (1000+) are not HTTP statuses; label them so a copied
           // log line still reads correctly.
-          (row.status==null?'':'  '+(row.status!>599?'code ':'HTTP ')+row.status.toString());
+          (row.status==null?'':'  '+(row.status!>599?'code ':'HTTP ')+row.status.toString())+
+          (row.detail==null?'':'  '+row.detail!);
       final report=row.playback;
       final line=report==null?title:title+'  '+report.summary;
       if (!full && report!=null) {

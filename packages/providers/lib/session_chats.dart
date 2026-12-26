@@ -373,6 +373,17 @@ class SoopChat extends _ProgrammeChat {
         }
         ensureSubscribed();
         final host = _endpoint(channel);
+        // Self-check: the parameters the join packet will use. A room that
+        // subscribes but stays silent is then distinguishable from a wrong
+        // chat number or port.
+        if (dialer is ChatDiagnostics) {
+          try {
+            (dialer as ChatDiagnostics).noteChat(SystemEvent.chatSession,
+                'chatno='+room+' port='+port.toString()+' host='+host);
+          } catch (_) {
+            // Diagnostics never delay a room.
+          }
+        }
         final headers = _handshake(site.home,id.value,_str(channel['BNO']),site.headers);
         // The edge reads the handshake's field names as its own client spells
         // them, and `dart:io` lower-cases the request it writes, so such an
