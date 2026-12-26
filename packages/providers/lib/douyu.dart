@@ -533,7 +533,7 @@ class Douyu implements SharedRoomSource, BatchStatusSource, AreaSource, VariantS
     Uri? vendor;
     if (primary!=null && primary.host.endsWith('edgesrv.com')) {
       try {
-        final plain=await _stream(canonical,tier,'hw-h5',codec);
+        final plain=await _stream(canonical,tier,'hw-h5',includeHevc:codec=='h265' || codec=='auto');
         final alt=_vendorAddress(plain);
         if (alt!=null && !alt.host.endsWith('edgesrv.com')) vendor=alt;
       } on Object {
