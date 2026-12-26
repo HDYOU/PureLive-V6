@@ -358,7 +358,6 @@ class SoopChat extends _ProgrammeChat {
         // Sending the upgrade request ourselves is the only way the edge sees
         // the field names spelled as its own client spells them; `dart:io`
         // lower-cases them and is then left without an answer (REG-SOOP-003).
-        // The page's own edge is the TLS port (`CHPT + 1`).
         final exact = dialer is ExactSockets ? dialer as ExactSockets : null;
         Future<Duplex> dial(bool plain) {
           final target = Uri(scheme:plain?'ws':'wss',host:host,port:plain?port:port+1,
@@ -366,7 +365,23 @@ class SoopChat extends _ProgrammeChat {
           if (exact!=null) return exact.exact(target,protocols:const ['chat'],headers:site.headers);
           return dialer.negotiated(target,protocols:const ['chat'],headers:site.headers);
         }
-        return dial(false);
+        // The play page's own edge is the TLS port (`CHPT + 1`), so 8001 is
+        // tried first, every time: it is the port the platform's client uses
+        // and the one this app's handshake was checked against. The plain port
+        // is only a fallback for networks that drop TLS after the ClientHello.
+        // The order is not remembered across reconnects, so a network that
+        // once needed the fallback does not lose the preferred port.
+        Object? first;
+        for (final plain in const [false,true]) {
+          try {
+            return await dial(plain);
+          } catch (error) {
+            if (error is Failure && error.kind == Problem.cancelled) rethrow;
+            first ??= error;
+            ensureSubscribed();
+          }
+        }
+        throw first!;
       },
       start:(wire) => wire.sendText('\x1b\t000100000600\f\f\f16\f'),
       after:const Duration(milliseconds:200),
