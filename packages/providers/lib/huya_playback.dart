@@ -109,6 +109,10 @@ final class _HuyaGrant {
 /// server response. A directory/status lookup never starts a session.
 final class _HuyaPlayback {
   static const _client = 'PureLive/6.3';
+  /// Huya's PC client UA. Playback requests carry it (V5 `hysdkUserAgent`,
+  /// REG-HUYA-024); the RPC identity keeps [_client].
+  static const _sdkClient =
+      'HYSDK(Windows,30000002)_APP(pc_exe&7100004&official)_SDK(trans&2.40.0.6448)';
   static const _headers = {
     'Origin': 'https://www.huya.com',
     'Referer': 'https://www.huya.com/',
@@ -121,6 +125,7 @@ final class _HuyaPlayback {
 
   static Map<String, String> mediaHeaders(String room) => {
     ..._headers,
+    'User-Agent': _sdkClient,
     'Referer': Uri.https('www.huya.com', '/$room').toString(),
   };
 
