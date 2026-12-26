@@ -985,8 +985,14 @@ class MpvDecoder implements Decoder, BufferingEvents, WindowedOutput, PreparedTr
   Stream<Failure> get failures {
     if (!_closed) {
       _nativeErrors ??= player.stream.error.listen((error) {
-        if(error.isNotEmpty && !_closed) {
-          _faults.add(classifyFailure(error, started: _started));
+        if (error.isEmpty || _closed) return;
+        final fault=classifyFailure(error, started: _started);
+        // A decoder rejection keeps the kernel's own words and its vo/hwdec/ao
+        // state; the generic sentence cannot separate them on this device.
+        if (fault.kind==Problem.decoder) {
+          unawaited(_decoderFault(error));
+        } else {
+          _faults.add(fault);
         }
       });
     }
