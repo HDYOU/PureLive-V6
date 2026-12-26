@@ -48,7 +48,6 @@ final class _LiveAhead {
   _PlaybackDemand request(Uri uri) {
     _demand.update(uri,(n)=>n+1,ifAbsent:()=>1);
     final track=stopped?null:_only(uri);
-    if (owner.guest!=null) track?.beginFixedRead(uri);
     return (uri:uri,track:track,version:track?._epoch,number:track?._numbers[uri]);
   }
 
@@ -60,9 +59,9 @@ final class _LiveAhead {
     } else {
       _demand[uri]=count-1;
     }
-    if (delivered && !stopped && track!=null && track._epoch==demand.version &&
+    if (!stopped && track!=null && track._epoch==demand.version &&
         track._numbers[uri]==demand.number && identical(_only(uri),track)) {
-      track.delivered(uri);
+      track.release(uri,delivered:delivered);
     }
   }
 
@@ -109,6 +108,8 @@ final class _PlaybackTrack {
   int? _next;
   Timer? _timer;
   _AheadRead? _poll;
+  int _playerLast=-1;
+  int _foregroundRefreshes=0;
   ({String text,Stopwatch age})? _ready;
   final _quiet=Stopwatch();
   int _missed=0,_epoch=0;
@@ -117,6 +118,7 @@ final class _PlaybackTrack {
   int get inFlight=>_reads.values.where((entry)=>entry.running).length;
   bool get selected=>_active && !session.stopped;
   bool contains(Uri uri)=>_numbers.containsKey(uri);
+  bool get _serving=>session._demand.keys.any(contains);
   bool get _idle=>_quiet.isRunning &&
       _quiet.elapsedMilliseconds>max(6000,(_latest?.duration??2)*3000);
 
@@ -158,9 +160,10 @@ final class _PlaybackTrack {
     for (final n in _pieces.keys.toList()) {
       // A poll may roll past a segment while the player is reading it.
       // Retain its sequence until delivery and let pending reads finish.
-      final pending=session._demand.containsKey(_pieces[n]!.uri) || _reads[n]?.running==true;
-      if (n<floor || n<page.first &&
-          (!page.plain || prior?.plain!=true || !pending && _reads[n]?.cached==null)) _forget(n);
+      final serving=session._demand.containsKey(_pieces[n]!.uri);
+      if (serving) continue;
+      if (n<floor || n<page.first && (!page.plain || prior?.plain!=true ||
+          _reads[n]?.running!=true && _reads[n]?.cached==null)) _forget(n);
     }
     for (final (index,part) in page.items.indexed) {
       final seq=page.first+index;
@@ -180,9 +183,10 @@ final class _PlaybackTrack {
     _poll=null;
     _timer?.cancel();
     _ready=null;
-    if (_idle) stop();
+    if (_idle && !_serving) stop();
     _merge(page);
     _source=source;
+    _playerLast=page.last;
     if (session.stopped || _next==null) return text;
     _activate();
     if (session.owner.store!=null || !page.plain) return text;
@@ -218,14 +222,37 @@ final class _PlaybackTrack {
         .replaceRange(seq.start,seq.end,'#EXT-X-MEDIA-SEQUENCE:'+at.toString());
   }
 
-  Future<_Piece?> take(Uri uri) async {
+  Future<_Piece?> take(Uri uri,_ProgressiveRead forward) async {
     final seq=_numbers[uri];
+    final next=_next;
+    if (selected && _sequential && seq!=null && next!=null && seq>next) {
+      // A forward jump may leave a speculative download between two real
+      // player requests. Stop it before opening the new upstream connection.
+      for (var n=next;n<seq;n++) {
+        if (!_requested(n)) {
+          _next=seq;
+          _retireUnused(seq);
+          break;
+        }
+      }
+    }
     final download=_reads[seq];
     if (seq==null || download==null) return null;
-    // On short windows a second GET can already be too late. Join the
-    // bounded read (it has its own deadline) instead of downloading twice.
-    final result=session.owner.guest!=null ? await download.result :
-        await download.result.timeout(const Duration(milliseconds:1200),onTimeout:()=>null);
+    // A player joining a prefetched read never opens another upstream
+    // request. Advance lookahead now, before waiting for the whole body.
+    if (selected && _sequential) {
+      download.join(forward);
+      _consumeFixed(seq);
+    }
+    // A fixed rendition is already the player's choice. Reuse its original
+    // deadline even before headers arrive. A second connection would repeat
+    // the slow handshake. Only a multi-rendition probe may be speculative.
+    final result=_sequential || session.owner.guest!=null ? await download.result :
+        await download.result.timeout(const Duration(milliseconds:1200),onTimeout:(){
+          // Keep the original eight-second deadline once bytes are flowing.
+          // Restarting a slow transfer here competes with the next segments.
+          return download.hasPayload ? download.result : null;
+        });
     if (session.stopped || !identical(_reads[seq],download)) return null;
     if (result==null) {
       _failed.add(seq);
@@ -234,12 +261,24 @@ final class _PlaybackTrack {
     return result;
   }
 
-  void beginFixedRead(Uri uri) {
-    final seq=_numbers[uri];
-    if (seq==null || _source!=session.owner._master) return;
+  void beginFixedRead(_PlaybackDemand demand) {
+    // A top-level media playlist has no other rendition to probe. The
+    // request may have outlived a pause, refresh or a change of programme.
+    final seq=demand.number;
+    if (session.stopped || _epoch!=demand.version || seq==null ||
+        _numbers[demand.uri]!=seq || _source!=session.owner._master) return;
+    _consumeFixed(seq);
+  }
+
+  bool get _sequential=>_source==session.owner._master && session.owner.guest==null;
+
+  void _consumeFixed(int seq) {
     _quiet..reset()..start();
     _missed=0;
-    if (_active) return;
+    if (_active) {
+      if (_sequential) session.fill();
+      return;
+    }
     // _demand already owns this segment. Fill only its successors.
     _next=seq;
     _activate();
@@ -249,25 +288,53 @@ final class _PlaybackTrack {
   // one batch of completed reads, still inside the shared memory limit.
   int _retainFrom(int next) => session.owner.guest==null?next:next-_LiveAhead.parallelism;
 
-  void delivered(Uri uri) {
-    final seq=_numbers[uri];
-    if (seq==null || session.stopped) return;
-    final next=_next;
-    if (next!=null && seq+1<=next) return;
-    _next=seq+1;
-    _missed=0;
-    _quiet..reset()..start();
-    final floor=_retainFrom(seq+1);
-    for (final n in _reads.keys.where((n)=>n<floor).toList()) {
+  bool _requested(int n)=>session._demand.containsKey(_pieces[n]?.uri);
+
+  void _retireUnused(int next) {
+    final floor=_retainFrom(next);
+    for (final n in _reads.keys.where((n)=>n<floor && !_requested(n)).toList()) {
       _reads.remove(n)?.cancel();
     }
-    if (_active) session.fill();
+  }
+
+  void release(Uri uri,{required bool delivered}) {
+    final seq=_numbers[uri];
+    if (seq==null || session.stopped) return;
+    if (delivered && (_next==null || seq>=_next!)) {
+      _next=seq+1;
+      _missed=0;
+      _quiet..reset()..start();
+    }
+    // Completion order differs from request order. Keep every body with
+    // a live consumer, then reclaim it when the last consumer disconnects.
+    final next=_next;
+    if (next!=null) _retireUnused(next);
+    if (_active && (delivered || next!=null && seq<next)) session.fill();
   }
 
   bool _startOne() {
     final next=_next;
     if (!selected || next==null || _idle || _reads.length>=_window) return false;
-    for (int n=next;n<next+_window;n++) {
+    // A decoder can request N+1 before it drains N's loopback response.
+    // Completed bodies still being served do not use an upstream slot.
+    // Skip those for scheduling only. Delivery still advances _next.
+    var first=next;
+    var end=next+_window;
+    if (_sequential) {
+      // Two outstanding player reads already occupy the fixed stream's
+      // upstream budget. Do not add another one just because of a jump.
+      var busy=0;
+      for (final uri in session._demand.keys) {
+        final n=_numbers[uri];
+        if (n!=null && _reads[n]?.cached==null && ++busy>=2) return false;
+      }
+      while (first<end && _requested(first) && _reads[first]?.cached!=null) {
+        first++;
+      }
+      // At most one speculative successor beyond the current download.
+      end=min(end,first+(_requested(first)?2:1));
+    }
+    for (int n=first;n<end;n++) {
       final part=_pieces[n];
       if (part==null) break;
       if (_failed.contains(n) || _reads.containsKey(n) || session._demand.containsKey(part.uri)) continue;
@@ -296,6 +363,11 @@ final class _PlaybackTrack {
         ()=>unawaited(_pollNow()));
   }
 
+  // A fixed, unbound root has no refresh cursor, paired audio or rewind
+  // index to update. Its overlapping poll can satisfy one player reload.
+  bool get canShareRefresh=>session.owner.guest!=null || _sequential &&
+      session.owner.refresh==null && session.owner.store==null;
+
   // Only share a successful, overlapping poll for the same fixed playlist.
   // A miss falls through to an authoritative request with its own status.
   Future<String?> takeRefresh() async {
@@ -311,7 +383,20 @@ final class _PlaybackTrack {
   Future<void> _pollNow() async {
     final source=_source;
     if (!selected || source==null) return;
-    if (_idle || ++_missed>3) { stop();return; }
+    if (_foregroundRefreshes>0) {
+      _schedule();
+      return;
+    }
+    if (_idle || ++_missed>3) {
+      // The player may still be waiting for an in-flight segment. Suspend
+      // polling without cancelling that read or resetting its own deadline.
+      if (_serving) {
+        _schedule();
+      } else {
+        stop();
+      }
+      return;
+    }
     if (!_AheadRead.mayPoll) { _schedule();return; }
     final task=_poll=_AheadRead(source,true,(){});
     task.start(session.owner);
@@ -325,7 +410,11 @@ final class _PlaybackTrack {
       // another programme or invalidate an outstanding player request.
       if (page==null || latest==null || !page.joins(latest)) return;
       _merge(page);
-      if (session.owner.guest!=null) _ready=(text:text,age:Stopwatch()..start());
+      // Do not spend a reload on a stale live edge. TwitCasting also
+      // retains its short-window behaviour for unchanged playlists.
+      if (canShareRefresh && (session.owner.guest!=null || page.last>_playerLast)) {
+        _ready=(text:text,age:Stopwatch()..start());
+      }
       session.fill();
     } on FormatException {
       // Leave recovery to the player's authoritative manifest request.

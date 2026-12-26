@@ -21,6 +21,7 @@ final class Huya implements StatusSource, AreaSource, VariantSource, PreferredPl
   }
 
   Huya(this.net);
+  final _playback = _HuyaPlayback();
 
   static String _presenterId(Json owner,Json live) {
     for (final raw in [owner['uid'],live['uid']]) {
@@ -206,12 +207,20 @@ final class Huya implements StatusSource, AreaSource, VariantSource, PreferredPl
       _profile(room,level,codec,statusOnly:false);
 
   Future<StreamInfo> _profile(Room room,String level,String codec,{required bool statusOnly}) async {
+    final account = net is AccountContext ? net as AccountContext : null;
+    final generation = account?.generation;
     final root = await _get('mp.huya.com', '/cache.php', {
       'm': 'Live',
       'do': 'profileRoom',
       'roomid': room.id.value,
       '_': DateTime.now().millisecondsSinceEpoch.toString(),
     });
+    void checkAccount() {
+      if (generation != account?.generation) {
+        throw const Failure(Problem.cancelled, '虎牙账号已更新，请重新选线');
+      }
+    }
+    checkAccount();
     final result=_map(root);
     final data=result['data'];
     if (data is! Json || result['status']!=null && _str(result['status'])!='200') {
@@ -226,9 +235,14 @@ final class Huya implements StatusSource, AreaSource, VariantSource, PreferredPl
       ].any((k) => m[k] == true || m[k].toString() == '1'))
         throw const Failure(Problem.login, '此房间需要在虎牙确认观看权限');
     }
-    final state=_str(data['liveStatus']).toUpperCase();
-    if (const {'OFF','OFFLINE','CLOSED'}.contains(state)) {
-      throw const Failure(Problem.offline,'主播暂未开播');
+    final state=_str(data['liveStatus']).trim().toUpperCase();
+    // A frozen room still has a valid owner profile but no playable session.
+    // Report it as inactive without guessing the reason or deleting the follow.
+    // Keep unknown and conflicting responses out of this transition.
+    final real=_str(data['realLiveStatus']).trim().toUpperCase();
+    if (const {'OFF','OFFLINE','CLOSED'}.contains(state) ||
+        state=='FREEZE' && (real.isEmpty || real=='FREEZE')) {
+      throw const Failure(Problem.offline,'主播未开播');
     }
     if (state=='REPLAY') return _roomRecording(room,live,owner,level,statusOnly:statusOnly);
     if (state!='ON') throw const Failure(Problem.malformed,'未找到虎牙房间');
@@ -249,37 +263,68 @@ final class Huya implements StatusSource, AreaSource, VariantSource, PreferredPl
         feeds.add((link,kind,_str(row['cdnType'])));
       }
     }
-    // Only offer independent original streams when the platform actually
-    // supplies both matching alternatives. Never invent a second hostname.
+    // Prefer a separately listed original. Otherwise request a fresh
+    // guest address only when the user selects the manual source tier.
     String stem(Uri uri)=>uri.pathSegments.last.split('.').first;
     final names=feeds.map((r)=>stem(r.$1)).toSet();
     final originals={for(final name in names) if(names.contains(name+'-imgplus')) name};
-    if(originals.isNotEmpty) tiers['source']='真原画';
-    if(level=='source' && originals.isEmpty) {
+    final advertised = statusOnly ? const <Uri,String>{} : _HuyaPlayback.advertisedStreams(
+        net, stream, [for (final (base,format,_) in feeds) if (format=='flv') base]);
+    final manual = <Uri,String>{
+      if (originals.isEmpty)
+        for (final entry in advertised.entries)
+          if (_HuyaPlayback.originalName(entry.value) case final name?) entry.key:name,
+    };
+    final hasOriginal = originals.isNotEmpty || manual.isNotEmpty;
+    if (hasOriginal) tiers['source']='真原画';
+    if (level=='source' && !hasOriginal) {
       throw const Failure(Problem.unavailable,'本次响应中没有独立的真原画线路');
     }
     final chosen=level.isNotEmpty && tiers.containsKey(level)?level:
         tiers.containsKey('0')?'0':tiers.keys.where((key)=>key!='source').firstOrNull??'';
+    final separate = chosen=='source' && manual.isNotEmpty;
+    final selected = feeds.where((entry) => separate
+        ? manual.containsKey(entry.$1)
+        : (chosen=='source')==originals.contains(stem(entry.$1))).toList();
+    final requestedNames = separate ? manual : <Uri,String>{
+      for (final (uri,_,_) in selected)
+        if (advertised[uri] case final name?) uri:name,
+    };
+    final grants = requestedNames.isEmpty ? const <Uri,_HuyaGrant>{}
+        : await _playback.prepare(net,requestedNames);
+    checkAccount();
+    final liveHeaders = _HuyaPlayback.mediaHeaders(room.id.value);
     final lines=<Uri,Line>{};
-    for(final (base,format,cdn) in feeds) {
-      final original=originals.contains(stem(base));
-      if(originals.isNotEmpty && (chosen=='source')!=original) continue;
+    for(final (base,format,cdn) in selected) {
+      final grant = grants[base];
+      if (separate && grant == null) continue;
+      final playback = separate
+          ? base.replace(pathSegments:[...base.pathSegments.take(base.pathSegments.length-1),
+              '${manual[base]}.flv'], query:grant!.query)
+          : grant == null ? base : base.replace(query:grant.query);
       final rate=chosen=='source'?'0':chosen.isEmpty?null:chosen;
-      final codes=<String?>[
-        if (format=='flv' && codec=='h265') '265',
-        if (codec=='h264' || codec=='h265' || format=='hls') '264' else null,
-      ];
+      // Both FLV variants share one provider response. Keep AVC first
+      // for auto, and never advertise an HEVC sibling of an HLS URL.
+      final codes=switch ((format,codec)) {
+        ('flv','h265') => const ['265','264'],
+        ('flv','auto') => const ['264','265'],
+        ('hls',_) || (_,'h264') => const ['264'],
+        _ => const [null],
+      };
       for(final requested in codes) {
-        final uri=_requestFormat(base,rate,requested);
+        final uri=_requestFormat(playback,rate,requested);
         final named=uri.queryParameters['codec'];
-        lines.putIfAbsent(uri,()=>Line(uri,validity:_MediaDeadlines.of('huya',uri,format:format),
-          headers:headers,quality:tiers[chosen]??'自动',label:format+' · '+cdn,
+        lines.putIfAbsent(uri,()=>Line(uri,validity:grant?.validity(uri) ?? _MediaDeadlines.of('huya',uri,format:format),
+          headers:grant==null?headers:liveHeaders,quality:tiers[chosen]??'自动',label:format+' · '+cdn,
           qualityId:chosen,formatId:format,
           routeId:cdn.isEmpty?null:[cdn,format,'web',
             named=='265'?'hevc':named=='264'?'avc':'unknown'].join('|'),
           codec:format=='hls' || named=='264'?'avc':'',
           requestedCodec:named=='265'?'h265':named=='264'?'h264':''));
       }
+    }
+    if (lines.isEmpty && separate) {
+      throw const Failure(Problem.unavailable,'真原画暂不可用，请重试或手动切换画质');
     }
     if(lines.isEmpty) throw const Failure(Problem.unavailable,'虎牙暂未提供所选画质的播放地址');
     final presenter=_presenterId(owner,live);
@@ -309,7 +354,10 @@ final class Huya implements StatusSource, AreaSource, VariantSource, PreferredPl
           ? null
           : DateTime.fromMillisecondsSinceEpoch(start * 1000),
     );
-    return StreamInfo(target,lines.values,levels:tiers,currentLevel:chosen,manualLevels:const {'source'});
+    return StreamInfo(target,lines.values,levels:tiers,currentLevel:chosen,
+        // Neon used a numeric -1 for a separately available original feed.
+        levelAliases:hasOriginal?const {'source':{'-1'}}:const {},
+        manualLevels:const {'source'});
   }
 
   @override
@@ -319,7 +367,10 @@ final class Huya implements StatusSource, AreaSource, VariantSource, PreferredPl
     } on Failure catch (e) {
       if (e.kind != Problem.offline) rethrow;
       return Room.read(
-        {...room.toJson(), 'broadcast': 'offline'}..remove('startedAt'),
+        {...room.toJson(), 'broadcast': 'offline'}
+          ..remove('startedAt')
+          ..remove('onlineViewers')
+          ..remove('popularity'),
       );
     }
   }

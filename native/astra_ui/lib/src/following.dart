@@ -74,6 +74,7 @@ class FollowingView extends StatefulWidget {
     required this.rooms,
     this.resolveCard,
     required this.onSearch,
+    this.onMigrate,
     required this.onOpen,
     this.onOpenFrom,
     required this.onRefresh,
@@ -83,6 +84,7 @@ class FollowingView extends StatefulWidget {
     this.onUnfollow,
     this.tools,
     this.onSort,
+    this.pagePlayback,
     this.orderName,
     this.pageChanged,
     this.pageSize=0,
@@ -123,6 +125,7 @@ class FollowingView extends StatefulWidget {
   /// grid children need media widgets and formatted annotations.
   final FollowRoom Function(FollowRoom row)? resolveCard;
   final VoidCallback onSearch, onRefresh;
+  final VoidCallback? onMigrate;
   final VoidCallback? onMenu;
   final ValueChanged<FollowRoom>? onRoomMenu;
   final ValueChanged<PhysicalKeyboardKey>? captureMenuRelease;
@@ -131,6 +134,7 @@ class FollowingView extends StatefulWidget {
   final UpdateRoomTags onTags;
   final void Function(Set<String> page,Set<String> current)? tools;
   final void Function(Set<String> visible)? onSort;
+  final Widget Function(Iterable<String> Function() ids)? pagePlayback;
   final String? orderName;
   final void Function(Set<String> page,bool category)? pageChanged;
   /// Zero shows all follows. A negative value follows the viewport.
@@ -681,7 +685,9 @@ class FollowingViewState extends State<FollowingView> {
                           })),
                           avatar:src==null?null:widget.siteBadge?.call(src),
                           label: Text(
-                            src ?? ClientWords.of(context,'全部平台'),
+                            src ?? ClientWords.of(context,c.maxWidth / shown.length <
+                                MediaQuery.textScalerOf(context).scale(134)?'全部':'全部平台'),
+                            semanticsLabel:src==null?ClientWords.of(context,'全部平台'):null,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -714,6 +720,8 @@ class FollowingViewState extends State<FollowingView> {
           onPressed: widget.tools==null?widget.onRefresh:_tools,
           icon: const Icon(AstraIcons.refresh),
         ),
+        if(widget.pagePlayback!=null && current.length>1)
+          widget.pagePlayback!(()=>current.map((row)=>row.id)),
         IconButton(
           tooltip: [ClientWords.of(context,'排序'),if(widget.orderName!=null)ClientWords.of(context,widget.orderName!)].join(' · '),
           onPressed: () {
@@ -771,8 +779,9 @@ class FollowingViewState extends State<FollowingView> {
     String body,
     String button,
     VoidCallback action,
-    IconData icon,
-  ) {
+    IconData icon, {
+    bool showSearch=false,
+  }) {
     return LayoutBuilder(
       builder: (context, c) {
         final mark = AstraStateMark(icon);
@@ -792,7 +801,13 @@ class FollowingViewState extends State<FollowingView> {
             ),
           ],
         );
-        final key = FilledButton.tonal(focusNode:_empty,onPressed: action, child: AstraText(button));
+        final primary = FilledButton.tonal(focusNode:_empty,onPressed: action,
+            child:AstraText(button,textAlign:TextAlign.center));
+        final key = !showSearch ? primary : Column(mainAxisSize:MainAxisSize.min,children:[
+          primary,
+          TextButton(onPressed:widget.onSearch,
+              child:AstraText(_remote?'搜索直播':'搜索主播',textAlign:TextAlign.center)),
+        ]);
         return Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(12),
@@ -849,6 +864,16 @@ class FollowingViewState extends State<FollowingView> {
         widget.onRefresh,
         AstraIcons.loadError,
       );
+    if (!waiting && widget.rooms.isEmpty && widget.onMigrate!=null) {
+      return stateNotice(
+        '还没有关注的主播',
+        '本机有旧版资料，可先预览再合并。',
+        '旧版数据迁移',
+        widget.onMigrate!,
+        AstraIcons.emptyFollowing,
+        showSearch:true,
+      );
+    }
     if (!waiting && widget.rooms.isEmpty)
       return stateNotice(
         '还没有关注的主播',

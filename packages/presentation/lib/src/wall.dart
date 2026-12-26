@@ -374,8 +374,8 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
   }
   final _slotFits=<int,BoxFit>{};
   Timer? _memoryWrite;
-  Object? _wallSnapshot;
-  bool _wallLoaded=false;
+  WallLayoutSession? _layoutSession;
+  Object? get _wallSnapshot=>_layoutSession?.memory;
   final _parkedSlots=<int,Room>{};
   String? _savedWideLayout;
   bool _pendingWall=false,_closingWall=false,_warnedMemory=false;
@@ -391,8 +391,7 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
     if(_tv || s.wallLimit<6) return 4;
     return s.wallLimit<9?6:9;
   }
-  String get _planKey=>_tv?'tvWallPlan':'wallPlan';
-  late WallPlan _plan=WallPlan.read(store.preference(_planKey));
+  late WallPlan _plan;
   late bool _autoHide = store.preference('multiviewAutoHideControls') == true;
   static const _corners = {
     'topLeft':(Alignment.topLeft,'左上角'), 'topRight':(Alignment.topRight,'右上角'),
@@ -697,6 +696,8 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
   void didChangeDependencies() {
     super.didChangeDependencies();
     _wallBack.bind(ModalRoute.of(context));
+    Localizations.maybeLocaleOf(context);
+    if (_popular!=null && !_popularCurrent) _invalidatePopular();
   }
 
   final focus = FocusNode(debugLabel: '多画面');
@@ -710,26 +711,27 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
   int fetch = 0;
   String? filter;
   StreamSubscription<String>? _wallProfiles;
-  ({String site,int? revision})? _popularOwner;
+  _WallDirectory? _popular;
+  bool _loadingPopular=false,_popularFailed=false;
+  bool get _popularCurrent=>_popular?.current==true;
 
-  bool get _popularCurrent {
-    final owner=_popularOwner;
-    return owner!=null && owner.revision==s.catalog.profileRevision?.call(owner.site);
+  void _invalidatePopular() {
+    _popular=null;
+    _loadingPopular=false;
+    _popularFailed=true;
+    if (currentGroup=='热门') fetch++;
+    group('热门',const []);
   }
 
   void _wallProfileChanged(String site) {
     if (!mounted || _closingWall) return;
     // A turn may include directory-only rooms without a status probe.
     _rotationEpoch++;
-    if (_popularOwner?.site!=site || _popularCurrent) return;
-    _popularOwner=null;
-    if (currentGroup=='热门') fetch++;
-    setState(()=>group('热门',const []));
+    if (_popular?.site.id==site && !_popularCurrent) setState(_invalidatePopular);
   }
   String currentGroup = '关注';
   late bool mix = store.preference('mixAudio') == true,
       labels = store.preference('wallLabels') != false,
-      vertical = store.preference('wallVertical') == true,
       fill = store.preference('wallFill') == true;
   late int period = (store.preference('wallPeriod') as int? ?? 60).clamp(
     15,
@@ -781,9 +783,10 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
 
   Iterable<String> get visible =>
       selection.slots.take(selection.count).whereType<String>();
-  void group(String name, List<Room> list) {
+  void group(String name, List<Room> list,{_WallDirectory? paging}) {
     _pool[name]=list;
-    final directory=_WallChannels(_ordering.sorted(name,list));
+    final directory=_WallChannels(paging==null?_ordering.sorted(name,list):
+        paging.append(_directories[name]!.byKey.values,list,_ordering,name));
     _directories[name]=directory;
     groups[name]=directory.keys;
   }
@@ -847,7 +850,8 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
     _outside=_handheld && (lifecycle==AppLifecycleState.hidden || lifecycle==AppLifecycleState.paused);
     _wallLifecycle=AppLifecycleListener(onStateChange:_visibility);
     final previous=_loadMemory();
-    final savedPlan=store.preference(_planKey);
+    final savedPlan=_layoutSession?.plan;
+    _plan=WallPlan.read(savedPlan);
     if(previous!=null) {
       if(savedPlan is! Map || !savedPlan.containsKey('fillAvailable')) {
         _plan.fillAvailable=previous['fillAvailable']==true;
@@ -856,7 +860,7 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
         _plan.smallCellsLowQuality=previous['smallCellsLowQuality']==true;
       }
     }
-    final saved = _tv?store.preference('tvMultiviewLayout'):previous?['layout']??store.preference('wallLayout');
+    final saved = _tv?_layoutSession?.layout:previous?['layout']??_layoutSession?.layout;
     final layout = switch (saved) {
       'dual' => MatrixLayout.duo,
       'quad' => MatrixLayout.grid,
@@ -866,15 +870,14 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
     // Old builds kept orientation separate from grid capacity. Restore
     // it into the actual layout so the selected tab, keys and rectangles
     // agree, and tapping the ordinary grid can always exit portrait mode.
-    final effective=!_tv && vertical ? switch(layout) {
+    final effective=_layoutSession?.vertical==true ? switch(layout) {
       MatrixLayout.grid=>MatrixLayout.vertical,
       MatrixLayout.duo=>MatrixLayout.stacked,
       _=>layout,
     } : layout;
-    if (_tv) vertical = false;
     selection = ViewingSelection(slots:List<String?>.filled(_limit,null),sound:-1,
         layout:MatrixLayout.duo,auxiliary:_plan.count,rail:_plan.railCount)
-        .changeLayout(_tv && store.preference('tvWallOverlay')==true?MatrixLayout.overlay:effective);
+        .changeLayout(_layoutSession?.overlay==true?MatrixLayout.overlay:effective);
     if(previous!=null) {
       if (!_tv && !selection.supports(effective)) _savedWideLayout=previous['layout'] as String?;
       _offerLastWall(previous);
@@ -961,14 +964,14 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
     mixer.setLevel(key,level);
   }
 
-  void sync() {
+  void sync({bool remember=true}) {
     // Retain hidden slots too. Expired candidates and replaced programmes
     // must not accumulate across long rotation sessions.
     final placed=selection.slots.whereType<String>().toSet();
     rooms.removeWhere((key,_)=>!placed.contains(key));
     mixer.retainLevels(placed);
     for (final key in visible) { _loadLevel(key); }
-    _rememberWall();
+    if(remember) _rememberWall();
     _observeWall(selectionChanged: true);
     updateScreen();
     final audio = selection.sound;
@@ -1002,8 +1005,36 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
     wake();
   }
 
-  void change(ViewingSelection next) {
+  void change(ViewingSelection next,{WallPlan? plan}) {
     if (!mounted || _closingWall) return;
+    if ((next.layout != selection.layout || next.count!=selection.count ||
+        selection.sound>=0 && next.slots[selection.sound]==null) &&
+        next.sound < 0 &&
+        selection.sound >= 0) {
+      final index = next.slots
+          .take(next.count)
+          .toList()
+          .indexWhere((v) => v != null);
+      if (index >= 0) next = next.copy(sound: index);
+    }
+    var muted=_mutedRoom;
+    if (visible.isEmpty && next.slots[next.active] != null) {
+      if (RoomAudio(store).silent) {
+        muted=next.slots[next.active];
+        next=next.copy(sound:-1);
+      } else if (next.sound==-1) {
+        next=next.copy(sound:next.active);
+      }
+    }
+    final layoutChanged=next.layout!=selection.layout;
+    final editing=layoutChanged || plan!=null;
+    // Publish a new arrangement only after the entire edit is durable.
+    // A stale sheet must not bump playback revisions or disrupt sound.
+    if(editing) {
+      if(!_saveArrangement(next,plan,layoutChanged:layoutChanged)) return;
+      if(layoutChanged) _savedWideLayout=null;
+      if(plan!=null) _plan=plan;
+    }
     for (var i=0;i<selection.count;i++) {
       if (i>=next.count || selection.slots[i]!=next.slots[i]) {
         _recordRevisions[i]=(_recordRevisions[i]??0)+1;
@@ -1026,46 +1057,9 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
       _immersive = false;
       _hoverBar = false;
     }
-    if (next.layout != selection.layout) {
-      _savedWideLayout=null;
-      final name = switch (next.layout) {
-        MatrixLayout.grid => 'quad', MatrixLayout.duo => 'dual', _ => next.layout.name,
-      };
-      try {
-        if (_tv) {
-          savePreferenceGroup(store,{
-            if (next.layout!=MatrixLayout.overlay) 'tvMultiviewLayout':name,
-            'tvWallOverlay':next.layout==MatrixLayout.overlay,
-          });
-        } else {
-          savePreferenceGroup(store,{'wallLayout':next.layout.name,if (vertical) 'wallVertical':false});
-        }
-      } catch (_) {
-        notice(context,ClientWords.of(context,'保存失败'));
-      }
-      vertical = false;
-    }
-    if ((next.layout != selection.layout || next.count!=selection.count ||
-        selection.sound>=0 && next.slots[selection.sound]==null) &&
-        next.sound < 0 &&
-        selection.sound >= 0) {
-      final index = next.slots
-          .take(next.count)
-          .toList()
-          .indexWhere((v) => v != null);
-      if (index >= 0) next = next.copy(sound: index);
-    }
-    if (visible.isEmpty && next.slots[next.active] != null) {
-      if (RoomAudio(store).silent) {
-        _mutedRoom=next.slots[next.active];
-        next=next.copy(sound:-1);
-      } else if (next.sound==-1) {
-        next=next.copy(sound:next.active);
-      }
-    }
-    if(next.sound<0 && selection.sound>=0) _mutedRoom=selection.slots[selection.sound];
+    _mutedRoom=next.sound<0 && selection.sound>=0?selection.slots[selection.sound]:muted;
     setState(() => selection = next);
-    sync();
+    sync(remember:!editing);
     wake();
   }
 
@@ -1142,22 +1136,56 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
     if (_pool[name] case final items?) setState(()=>group(name,items));
   }
 
+  ({String label,VoidCallback? action})? get _popularPage {
+    if (currentGroup!='热门') return null;
+    if (_loadingPopular) return (label:'正在加载',action:null);
+    final reader=_popular;
+    if (!_popularFailed && reader?.more!=true) return null;
+    final ticket=fetch;
+    return (label:_popularFailed?'重试':'加载更多',action:(){
+      if (!mounted || _closingWall || ticket!=fetch || currentGroup!='热门') return;
+      unawaited(_readPopular(filter??'bilibili',append:reader!=null && reader.current));
+    });
+  }
+
+  Future<void> _readPopular(String site,{bool append=false}) async {
+    final token=++fetch;
+    bool active()=>mounted && !_closingWall && token==fetch && currentGroup=='热门';
+    setState(() {
+      filter=site;
+      _loadingPopular=true;
+      _popularFailed=false;
+      if (!append) {
+        _popular=null;
+        group('热门',const []);
+      }
+    });
+    try {
+      final reader=_popular??=_WallDirectory(s,s.catalog.lookup(site,Capability.directory),null);
+      await reader.loadPage();
+      if (!active()) return;
+      if (!reader.current) {setState(_invalidatePopular);return;}
+      setState(()=>group('热门',reader.rooms,paging:reader));
+    } catch (error) {
+      if (!active()) return;
+      // A timed-out reader may still be fetching. Never reuse its cursor.
+      setState(() {
+        if (error is TimeoutException || !_popularCurrent) _invalidatePopular();
+        _popularFailed=true;
+      });
+    } finally {
+      if (active()) setState(()=>_loadingPopular=false);
+    }
+  }
+
   Future<void> browse(String name, {String? source}) async {
     _editWallSearch();
-    currentGroup = name;
-    final token = ++fetch;
-    final site=source??filter??'bilibili';
-    if (name=='热门') {
-      final owner=(site:site,revision:s.catalog.profileRevision?.call(site));
-      if (owner!=_popularOwner) {
-        _popularOwner=owner;
-        setState(()=>group('热门',const []));
-      }
-      filter=site;
-    }
+    currentGroup=name;
+    if (name=='热门') return _readPopular(source??filter??'bilibili');
+    final token=++fetch;
     try {
-      final list=await _sourceRooms(name,source:site);
-      if(!mounted || _closingWall || token!=fetch || name=='热门' && !_popularCurrent) return;
+      final list=await _sourceRooms(name);
+      if(!mounted || _closingWall || token!=fetch) return;
       setState(()=>group(name,list));
     } catch (_) {
       if (mounted && token == fetch) notice(context, '频道读取失败，点来源可重试');
@@ -1831,7 +1859,7 @@ class _WallState extends State<_Wall> with _ResumePlaybackChecks<_Wall>,_ViewUpd
           sources: groups,
           catalogue: [for (final entry in rooms.entries)
             _channel(mixer[entry.key]?.room??entry.value,slotKey:entry.key)],
-          browseChannels:_browseChannels,
+          browseChannels:_browseChannels,popularPage:_popularPage,
           onBack: back,
           onSettings: settings,
           onSlotMenu: settings,retryTile:_retryTile,

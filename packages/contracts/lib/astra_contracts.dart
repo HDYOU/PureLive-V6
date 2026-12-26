@@ -679,6 +679,10 @@ abstract interface class LocalPlaylist {
   Uri get entry;
   Future<void> close();
 }
+/// The platform decoder requires the remuxed MP4. Retrying its original
+/// FLV URL directly would feed it a container it cannot read.
+abstract interface class RemuxedFlv implements LocalPlaylist {}
+
 /// Throttle optional live reads without interrupting ordinary playback,
 /// recording, or an explicitly enabled rewind producer.
 abstract interface class LiveReadControl implements LocalPlaylist {
@@ -2047,6 +2051,11 @@ void savePreferenceGroup(Library store,Json values) {
   values.forEach(store.setPreference);
 }
 
+/// A group read sees one SQLite snapshot even if a peer imports a layout.
+abstract interface class PreferenceGroupReader {
+  Json readPreferences(Set<String> keys);
+}
+
 /// Production compares and commits under the same SQLite write lock.
 abstract interface class ConditionalPreferences {
   bool replacePreferences(Json expected,Json updates);
@@ -2111,7 +2120,13 @@ abstract interface class ReplayDirectory {
   Future<List<Room>> archives(Room room, int page);
 }
 
-/// Video plane dimensions can arrive after the first frame or change mid-show.
+/// Decoder-reported waits for media, distinct from user pauses, frame
+/// drops and low frame rates. Subscribe only while the output is active.
+abstract interface class BufferingEvents implements Decoder {
+  bool get waitingForMedia;
+  Stream<bool> get bufferingChanges;
+}
+
 abstract interface class InputMeter implements Decoder {
   /// Bytes per second read by this playback session, or null if unavailable.
   Future<double?> inputRate();

@@ -128,6 +128,61 @@ void main() {
     expect(original.changeLayout(MatrixLayout.duo).sound, -1);
     expect(original.select(3).changeLayout(MatrixLayout.single).sound, 0);
   });
+  testWidgets('wall source overflow keeps the selected channel accessible beside fixed actions', (t) async {
+    t.view.physicalSize=const Size(1268,685);
+    t.view.devicePixelRatio=1;
+    addTearDown(t.view.reset);
+    final chosen=<String>[];
+    await t.pumpWidget(MaterialApp(home:Scaffold(body:MultiRoomPanel(
+      value:initial('add'),onChange:(_){},onBack:(){},onSettings:(){},
+      video:(_,_)=>const SizedBox(),catalogue:const [],
+      sources:const {'关注':[],'轮播列表':[],'历史记录':[],'热门':[],'网络电视':[]},
+      onExplore:chosen.add,onSource:chosen.add,onSortSource:(_){},
+    ))));
+    final more=find.byTooltip('更多来源');
+    await t.enterText(find.byKey(const ValueKey('multiview-picker-search')),'search');
+    await t.tap(more);
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(PopupMenuItem<String>,'网络电视'));
+    await t.pumpAndSettle();
+    expect(chosen,['网络电视']);
+    expect(find.text('search'),findsNothing);
+    expect(find.text('网络电视').hitTestable(),findsOneWidget);
+    await t.tap(more);
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(PopupMenuItem<String>,'分区'));
+    await t.pumpAndSettle();
+    expect(chosen,['网络电视','分区']);
+    expect(find.text('网络电视').hitTestable(),findsOneWidget);
+  });
+
+  testWidgets('inline popular picker keeps a next page for an empty filter', (t) async {
+    t.view.physicalSize=const Size(910,540);
+    t.view.devicePixelRatio=1;
+    addTearDown(t.view.reset);
+    var page=1;
+    String? picked;
+    await t.pumpWidget(MaterialApp(home:Scaffold(body:StatefulBuilder(builder:(_,update) {
+      return MultiRoomPanel(
+        value:initial('add'),onChange:(_){},onBack:(){},onSettings:(){},
+        video:(_,_)=>const SizedBox(),
+        sources:{'热门':['first',if(page==2)'next']},
+        catalogue:[Channel('first','first','第一间'),Channel('next','second','第二间')],
+        popularPage:page==2?null:(label:'加载更多',action:()=>update(()=>page++)),
+        onPick:(_,key)=>picked=key,
+      );
+    }))));
+    await t.enterText(find.byKey(const ValueKey('multiview-picker-search')),'第二');
+    await t.pump();
+    expect(find.byKey(const ValueKey('candidate-first')),findsNothing);
+    await t.tap(find.byKey(const ValueKey('multiview-more')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('multiview-more')),findsNothing);
+    await t.tap(find.byKey(const ValueKey('candidate-next')));
+    await t.pumpAndSettle();
+    expect(picked,'next');
+  });
+
   testWidgets('floating toolbar clears badges and captions without resizing video', (t) async {
     for (final corner in [Alignment.topLeft,Alignment.bottomRight]) {
       final plan=WallPlan();

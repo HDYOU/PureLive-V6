@@ -1,6 +1,44 @@
 [
   {
     "screens": [
+      "route.Favorite",
+      "route.Popular",
+      "route.AreaRooms",
+      "route.Search",
+      "route.History",
+      "route.LivePlay"
+    ],
+    "note": "#352 按当前页启动临时轮播或故障换台。演示展示模式选择与进入播放，真实计时、重试及队列隔离由客户端执行。",
+    "links": [
+      [
+        "本页操作与模式",
+        "packages/presentation/lib/src/room_rotation.dart",
+        "Future<void> _playPage("
+      ],
+      [
+        "过滤后的快照",
+        "packages/application/lib/src/automatic.dart",
+        "final class PageChannels extends"
+      ],
+      [
+        "定时轮播",
+        "packages/application/lib/src/room_rotation.dart",
+        "RotationPlan.forPage("
+      ],
+      [
+        "故障换台",
+        "packages/application/lib/src/automatic.dart",
+        "void usePage(PageChannels? source)"
+      ],
+      [
+        "停止临时播放",
+        "packages/presentation/lib/src/auto_settings.dart",
+        "停止本页自动换台"
+      ]
+    ]
+  },
+  {
+    "screens": [
       "setting.danmaku_show_gifts",
       "setting.danmaku_fly_gifts",
       "setting.danmaku_valuable_gifts",
@@ -350,7 +388,7 @@
       "route.Favorite",
       "route.History"
     ],
-    "note": "共享资料列表与关注更新，设计稿的各端专属操作和状态待核对。当前页、筛选结果和全部记录分开统计。关注按开播状态，历史按记录类型和实际来源统计。",
+    "note": "共享资料列表与关注更新，设计稿的各端专属操作和状态待核对。当前页、筛选结果和全部记录分开统计。关注按开播状态，历史按记录类型和实际来源统计。 同包升级后空关注页可直接进入旧版迁移。取消保留入口，合并后展示已导入的关注。",
     "links": [
       [
         "主导航",
@@ -376,6 +414,21 @@
         "来源占比",
         "native/astra_ui/lib/src/collection_stats.dart",
         "Future<void> showAstraCounts("
+      ],
+      [
+        "旧库文件存在时提示",
+        "apps/client/lib/main.dart",
+        "final priorAvailable = recorder.owner"
+      ],
+      [
+        "迁移和搜索并存",
+        "native/astra_ui/lib/src/following.dart",
+        "if (!waiting && widget.rooms.isEmpty && widget.onMigrate!=null)"
+      ],
+      [
+        "迁移后重读界面与关注",
+        "packages/presentation/lib/astra_presentation.dart",
+        "Future<void> _openPrior(BuildContext ctx)"
       ]
     ]
   },
@@ -2782,7 +2835,7 @@
       "route.LivePlay",
       "ui.room.bottom"
     ],
-    "note": "首选编码参与进房取流，区分请求与返回，按完整 URI 去重。更换线路前检查房间及档位；仅真有独立对应源时开放手动选项。待实播及站点兼容性验收。",
+    "note": "首选编码参与进房取流，区分请求与返回，按完整 URI 去重。自动模式保留同档可用的不同编码。Windows 遇斗鱼、虎牙旧格式 HEVC 直播时，在内存中转封装。重连仍失败就换线，避免退回已知不支持的原始封装。Windows 虎牙访客流畅档 H.264 已连续播放 145 秒，跨过地址刷新窗口。HEVC 转封装实播超过 36 秒。其他设备和更长时段待验。",
     "links": [
       [
         "首次选择和恢复",
@@ -2808,6 +2861,41 @@
         "哔哩哔哩编码",
         "packages/providers/lib/bili_playback.dart",
         "final preference=switch(codec)"
+      ],
+      [
+        "Windows 兼容线路",
+        "packages/adapters/lib/playlist_relay.dart",
+        "final class _FlvPipe extends"
+      ],
+      [
+        "直播流交付与清理",
+        "packages/adapters/lib/rewind_flv.dart",
+        "Future<void> _connection("
+      ],
+      [
+        "HEVC 参数转换",
+        "packages/adapters/lib/record_codec.dart",
+        "Uint8List _annexConfig("
+      ],
+      [
+        "连续片段",
+        "packages/adapters/lib/record_fragments.dart",
+        "void pipeLiveFlv("
+      ],
+      [
+        "虎牙访客直播地址",
+        "packages/providers/lib/huya_playback.dart",
+        "final class _HuyaPlayback {"
+      ],
+      [
+        "地址刷新与过期时间",
+        "packages/providers/lib/huya_playback.dart",
+        "MediaValidity validity(Uri uri) {"
+      ],
+      [
+        "仅为选中档的直播 FLV 请求地址",
+        "packages/providers/lib/huya.dart",
+        "final grants = requestedNames.isEmpty"
       ]
     ]
   },
@@ -3637,7 +3725,12 @@
       [
         "可见画面和声音",
         "packages/presentation/lib/src/wall.dart",
-        "void change(ViewingSelection next)"
+        "void change(ViewingSelection next,{WallPlan? plan})"
+      ],
+      [
+        "完整显示当前来源和更多来源",
+        "native/astra_ui/lib/src/multiview.dart",
+        "Widget _sourceTabs(String? group)"
       ],
       [
         "资源上限",
@@ -3819,7 +3912,7 @@
       "setting.live_play_desktop_split_pickers",
       "setting.live_play_pickers_in_video"
     ],
-    "note": "按房间记住已出画的画质和稳定线路。支持单独恢复与清除，桌面 1000 宽度起可分开显示。待跨端实际播放和恢复验收。",
+    "note": "按房间记住已出画的画质和稳定线路，支持单独恢复与清除，桌面 1000 宽度起可分开显示。Windows 隔离导入 Neon 6.0 数据后，SOOP 恢复原画和线路 2，斗鱼恢复超清及 HEVC，虎牙恢复 HS 流畅档两种编码及独立真原画。虎牙访客实播从真原画切到蓝光 30M，再切回真原画。原 Android 设备和长时断流恢复待验。",
     "links": [
       [
         "手动选项",
@@ -3835,6 +3928,31 @@
         "当前可用项",
         "packages/application/lib/src/playback_choices.dart",
         "final class StreamChoice {"
+      ],
+      [
+        "虎牙旧版真原画",
+        "packages/providers/lib/huya.dart",
+        "levelAliases:hasOriginal?"
+      ],
+      [
+        "斗鱼旧版编码线路",
+        "packages/application/lib/src/playback_choices.dart",
+        "bool _legacyRoute("
+      ],
+      [
+        "SOOP 画质编码",
+        "packages/providers/lib/soop.dart",
+        "final encoding=codecs.singleOrNull"
+      ],
+      [
+        "识别可申请的独立原流",
+        "packages/providers/lib/huya_playback.dart",
+        "static String? originalName(String name) {"
+      ],
+      [
+        "独立画质选择与旧版偏好",
+        "packages/providers/lib/huya.dart",
+        "final hasOriginal = originals.isNotEmpty"
       ]
     ]
   },
@@ -6741,7 +6859,7 @@
       "ui.tv.queue",
       "ui.tv.queue-item"
     ],
-    "note": "电视选台保留直接换台，右键或长按打开队列。复用观看计划和当前播放器，排序移除按房间标识查找。遥控器与时区待验。",
+    "note": "电视在房间列表按右键或长按打开队列。批量添加可选当前列表、关注、直播中关注或历史。批量移出须再次确认，只影响队列。",
     "links": [
       [
         "遥控器确认和长按",
@@ -6766,7 +6884,7 @@
       [
         "轮播返回仅关闭当前房间列表",
         "packages/presentation/lib/src/tv_stations.dart",
-        "if(!mounted || _leaving || result==null || ModalRoute.isCurrentOf(context)!=true)"
+        "if(!mounted || _leaving || ModalRoute.isCurrentOf(context)!=true)"
       ]
     ]
   },
@@ -8059,8 +8177,28 @@
       "ui.home.queue-confirm",
       "ui.tv.add-queue"
     ],
-    "note": "按房间标识去重，最多新增至 100 间，保留旧列表，合并和移动前重读队列。容量与多窗口待验。",
+    "note": "按房间标识去重，最多新增至 100 间。添加和移出前重读队列，保留另一窗口新加入的房间与顺序。",
     "links": [
+      [
+        "手机与桌面选房时批量维护",
+        "packages/presentation/lib/src/room_switch.dart",
+        "Future<void> _manageQueue("
+      ],
+      [
+        "当前页与历史等来源共用选择器",
+        "packages/presentation/lib/src/stored_rooms.dart",
+        "Future<void> _addQueueRooms("
+      ],
+      [
+        "批量移出二次确认",
+        "packages/presentation/lib/src/stored_rooms.dart",
+        "Future<void> _removeQueueRooms("
+      ],
+      [
+        "重新读取队列，按所选身份移出",
+        "packages/application/lib/src/automatic.dart",
+        "int removeAll(Iterable<RoomId> selected)"
+      ],
       [
         "队列添加确认",
         "packages/presentation/lib/src/stored_rooms.dart",
@@ -8086,7 +8224,7 @@
       "ui.tv.picker-source",
       "ui.tv.picker-select"
     ],
-    "note": "来源切换保留选择，支持筛选、全选、反选与已选复核。关联单选与轮播批量复用，遥控器待验。",
+    "note": "来源切换保留选择，支持筛选、全选、反选与已选复核。模拟电视按键验过进入当前列表和全选，实体遥控器待验。",
     "links": [
       [
         "批量选择",
@@ -8911,7 +9049,7 @@
       "ui.tv.quality",
       "ui.record.quality"
     ],
-    "note": "线路名称沿用简洁编号，详情按开关显示。切换和重取地址优先当前实际线路。播放器按来源能力请求，录制独立挑选，失败与回退待验。",
+    "note": "线路默认只显示编号，按设置显示详情。Windows 抖音访客实测原画与蓝光往返、同档 FLV 与 HLS 往返，选中底色与勾选可见。录制独立选流，失败回退及其他端待验。",
     "links": [
       [
         "画质与线路",
@@ -9525,7 +9663,7 @@
     "screens": [
       "site.youtube"
     ],
-    "note": "已注册独立的播放与消息入口。平台返回、断线恢复及各端表现待验。",
+    "note": "访客直播间只返回分离轨道时，按当前视频和频道核对公开播放器资料。Windows 两档出画，持续播放和实际聊天待验。",
     "links": [
       [
         "直播来源",
@@ -9541,6 +9679,11 @@
         "会员公告时间",
         "packages/providers/lib/youtube_messages.dart",
         "sentAt:sent,estimatedStart:sent,author:"
+      ],
+      [
+        "补充公开直播资料",
+        "packages/providers/lib/youtube_playback.dart",
+        "Future<StreamInfo> _fromPublicPlayer("
       ]
     ]
   },
@@ -10399,7 +10542,7 @@
       "detail.buffer",
       "ui.room.jump-denied"
     ],
-    "note": "连接阶段遮住旧帧，缓冲保留画面。失败时区分离线、登录、线路与网页跳转，并保留复制公开房间页面的入口。待实测断网与系统拦截。",
+    "note": "连接阶段遮住旧帧，缓冲保留画面。开启自动恢复的 mpv 单直播间，30 秒内反复缓冲累计 8 秒且仍在等待时，可尝试同画质、同编码备用线路一次。暂停或直播回退时不触发，不覆盖偏好。备用起播失败且原线路仍有效时可回退。失败时区分离线、登录、线路与网页跳转，并保留复制公开房间页面的入口。Windows 本地 503 场景已核对重试、错误详情和虎牙数字房间的网页入口。模拟浏览器未启动时可查看公开链接并返回。系统实际拦截和剪贴板待验。",
     "links": [
       [
         "播放器状态",
@@ -10425,6 +10568,36 @@
         "连接与缓冲提示",
         "packages/presentation/lib/src/room.dart",
         "Text(ClientWords.of(context,session.recovery??"
+      ],
+      [
+        "播放器实时缓冲状态",
+        "packages/media/lib/astra_media.dart",
+        "Stream<bool> get bufferingChanges"
+      ],
+      [
+        "单直播间连续缓冲判定",
+        "packages/application/lib/src/live_recovery.dart",
+        "final class _LiveWaits"
+      ],
+      [
+        "同画质备用线路筛选",
+        "packages/application/lib/src/live_recovery.dart",
+        "int? _liveBackup()"
+      ],
+      [
+        "备用线路起播失败时恢复",
+        "packages/application/lib/src/live_line_trial.dart",
+        "bool _restoreTrial(Failure? failure)"
+      ],
+      [
+        "虎牙公开房间网页",
+        "packages/contracts/lib/src/room_share.dart",
+        "Uri? get sharePage {"
+      ],
+      [
+        "同档优先恢复已出画线路",
+        "packages/application/lib/astra_application.dart",
+        "final shown=_lastRenderedLine?.target;"
       ]
     ]
   },
@@ -10676,7 +10849,7 @@
       "ui.system.tray",
       "setting.menu_bar_icon"
     ],
-    "note": "Windows 按系统小图标尺寸选图。菜单就绪后显式显示。首次启动或退出取消时托盘不可用会有限重试，任务栏重启优先复用已恢复的入口，托盘失效时保留任务栏。Linux 常态随桌面面板着色，录制状态保留红点。缩放、主题和系统重启待实机验收。",
+    "note": "Windows 按系统小图标尺寸选图。菜单就绪后显式显示。首次启动或退出取消时托盘不可用会有限重试，任务栏重启优先复用已恢复的入口，托盘失效时保留任务栏。Linux 常态随桌面面板着色，录制状态保留红点。缩放、主题和系统重启待实机验收。系统取消关机时保留原录制退出确认，待确认结束后再处理任务栏重建。",
     "links": [
       [
         "托盘入口",
@@ -10747,6 +10920,16 @@
         "桌面托盘预览打开录制页",
         "native/astra_ui/lib/src/tools.dart",
         "if (l=='tray' && word=='录制中心')"
+      ],
+      [
+        "取消关机与退出确认",
+        "apps/client/windows/runner/flutter_window.cpp",
+        "if (message == WM_ENDSESSION) {"
+      ],
+      [
+        "延后刷新托盘",
+        "apps/client/windows/runner/flutter_window.cpp",
+        "void FlutterWindow::FlushTrayRefresh() {"
       ]
     ]
   },
@@ -10992,7 +11175,7 @@
       "ui.system.mac-view",
       "ui.system.mac-window"
     ],
-    "note": "系统应用、文件、编辑、显示、窗口和帮助菜单。系统条目按平台能力显示，文字编辑命令交给当前焦点。待 Mac 真机核对菜单和辅助功能。",
+    "note": "系统应用、文件、编辑、显示、窗口和帮助菜单。系统条目按平台能力显示，文字编辑命令交给当前焦点。待 Mac 真机核对菜单和辅助功能。 “关于”与更新页共用本机安装版本和构建号，缺少元数据时仍可查看许可。",
     "links": [
       [
         "菜单分组",
@@ -11008,6 +11191,11 @@
         "宿主标题栏",
         "apps/client/macos/Runner/MainFlutterWindow.swift",
         "private func restoreTitleBar()"
+      ],
+      [
+        "关于窗口读取本机版本",
+        "packages/presentation/lib/src/apple_commands.dart",
+        "installed=await s.releases.installed();"
       ]
     ]
   },
@@ -11481,7 +11669,7 @@
     "screens": [
       "ui.system.details"
     ],
-    "note": "播放失败详情可复制标准摘要，仅含来源、系统、错误类型、可用的 HTTP 状态及线路序号。待验证剪贴板权限和会话切换。",
+    "note": "播放失败详情可复制标准摘要，仅含来源、系统、错误类型、可用的 HTTP 状态及线路序号。Windows 模拟线路不可用时核对为连接故障，摘要未出现播放地址或测试查询参数。剪贴板权限和会话切换待验。",
     "links": [
       [
         "错误信息",
@@ -11497,6 +11685,11 @@
         "分类依据",
         "packages/contracts/lib/astra_contracts.dart",
         "enum Problem {"
+      ],
+      [
+        "mpv 连接与解码错误分类",
+        "packages/media/lib/astra_media.dart",
+        "static Failure classifyFailure("
       ]
     ]
   },
@@ -12505,7 +12698,7 @@
       "tv.shell.Mine",
       "detail.loginCloud"
     ],
-    "note": "保留旧云端入口的去向，本机数据、备份、旧数据库副本和同步分别处理。还需跨端恢复验收。",
+    "note": "本机数据、备份、旧数据库副本和同步分别处理。Android 16 模拟器英文界面已核对我的数据、旧版迁移及计数。其他宿主待验。",
     "links": [
       [
         "账户页路由",
@@ -15535,7 +15728,7 @@
       "search.rec_directory",
       "search.rec_used_space"
     ],
-    "note": "主动扫描旧版默认目录，按需另选可读目录。逐份勾选，复制前核对来源和目标容量，支持独立 TS，跳过已知分段与未完成任务。完成后显示旧节目与同名 XML。可选旧库匹配续播时间，默认关闭，保留已有进度。Studio 用内置示例演示匹配、选择、复制和续播，不读写设备文件。",
+    "note": "主动扫描旧版默认目录，按需另选可读目录。逐份勾选，复制前核对来源和目标容量，支持独立 TS，跳过已知分段与未完成任务。完成后显示旧节目与同名 XML。可选旧库匹配续播时间，默认关闭，保留已有进度。Studio 用内置示例演示匹配、选择、复制和续播，不读写设备文件。iOS 每次从当前文稿目录定位旧录制。应用容器变更后按相对位置、大小和修改时间识别已导入文件。",
     "links": [
       [
         "旧录制选择页",
@@ -15666,6 +15859,16 @@
         "预览示例",
         "native/astra_ui/lib/src/record_selection.dart",
         "Future<void> previewOlderRecordings("
+      ],
+      [
+        "iOS 文稿共享",
+        "apps/client/ios/Runner/Info.plist",
+        "<key>UIFileSharingEnabled</key>"
+      ],
+      [
+        "容器变更后识别历史录制",
+        "packages/adapters/lib/record_library.dart",
+        "static final _iosDocuments=RegExp("
       ]
     ]
   },
@@ -21513,7 +21716,7 @@
       [
         "分片流结束后接替",
         "packages/adapters/lib/rewind_flv.dart",
-        "Future<void> _connection(_Replacement? replacement)"
+        "Future<void> _connection(_Replacement? replacement,"
       ],
       [
         "重开前核对音视频初始化段",
@@ -23220,7 +23423,7 @@
       [
         "播放器首次接手",
         "packages/presentation/lib/src/room.dart",
-        "final rotation=widget.rotation;"
+        "final rotation=page!=null && page.timed?RotationPlan.forPage(widget.s.library,page):widget.rotation;"
       ],
       [
         "已有播放器接手",
@@ -23429,7 +23632,7 @@
       "ui.tv.line",
       "ui.multi.selected"
     ],
-    "note": "YouTube 直播按清单分辨率、帧率和编码选择 HLS，也保留带声音的直连文件和平台自适应清单。独立音轨与对应视频共同交给解码器。手机和电视的线路菜单显示音轨名称。",
+    "note": "YouTube 直播按清单分辨率、帧率和编码选择 HLS，也保留带声音的直连文件和平台自适应清单。独立音轨与对应视频共同交给解码器。手机和电视的线路菜单显示音轨名称。 Windows 访客同场从 1080P 切换到 360P，勾选与解码一致，两档均有停顿。 已验证分片跳转时重叠下一片的请求。实际网络的持续播放仍待验。",
     "links": [
       [
         "YouTube 直播选档",
@@ -23485,6 +23688,21 @@
         "展示实际音轨",
         "packages/presentation/lib/src/room_quality.dart",
         "final audio=item.hlsPair;"
+      ],
+      [
+        "固定档与可选字幕",
+        "packages/providers/lib/hls_choices.dart",
+        "!optionalSubtitles &&"
+      ],
+      [
+        "媒体分片一次跳转",
+        "packages/adapters/lib/live_prefetch.dart",
+        "if (!media || !youtubeEdges"
+      ],
+      [
+        "按真实分片需求预取",
+        "packages/adapters/lib/live_prefetch.dart",
+        "void accepted() {"
       ]
     ]
   },
@@ -25415,7 +25633,7 @@
       "ui.room.line-menu",
       "ui.room.quality-menu"
     ],
-    "note": "SOOP、Twitch、YouTube 的直播 HLS 在选中轨道实际读取后才预读。TwitCasting 单档直播在请求首个媒体分片时启动，仅读取清单或初始化段不会预读。每个播放器至多三路并行，保留连续整片，音视频轨各自计序。切线、暂停和关闭时停止预读请求。",
+    "note": "SOOP、Twitch、YouTube 和 TwitCasting 直接给出固定媒体清单时，播放器的首个整片请求收到成功响应头后预读后续片段。固定档复用已开始的分片请求。后台预读限时 8 秒，开始向播放器交付正文后允许持续传输，8 秒没有新数据或总计 20 秒则终止。普通固定档只预读紧随的一片。跳到后面的分片时，停止无人使用的旧预读，仍在交付的分片等最后一个读取者退出后再回收。无续签和回看缓存的固定档可复用一次刚更新的同源清单。已知长度的预读片段可以边读边播。中途截断时不拼接重试内容，只有完整片段才进入字幕取音。多档主清单仍等选中轨道继续刷新。仅打开清单或初始化段不会触发预读。每个播放器至多三路并行，保留连续整片，音视频轨各自计序。切线、暂停和关闭时停止预读请求。",
     "links": [
       [
         "海外直播适用范围",
@@ -25443,9 +25661,34 @@
         "Future<_Piece?> _collect("
       ],
       [
+        "固定档边读边播",
+        "packages/adapters/lib/live_reader.dart",
+        "void join(_ProgressiveRead forward)"
+      ],
+      [
+        "本地交付与断流处理",
+        "packages/adapters/lib/playlist_relay.dart",
+        "void send(int length,String? type,Uint8List bytes)"
+      ],
+      [
+        "播放器接手预读片段",
+        "packages/adapters/lib/live_ahead.dart",
+        "void _consumeFixed(int seq)"
+      ],
+      [
         "播放器实际读取标识",
         "packages/adapters/lib/live_ahead.dart",
         "_PlaybackDemand request("
+      ],
+      [
+        "跳转后释放无人使用的预读",
+        "packages/adapters/lib/live_ahead.dart",
+        "void _retireUnused(int next)"
+      ],
+      [
+        "分片交付乱序时保护活动请求",
+        "packages/adapters/lib/live_ahead.dart",
+        "void release(Uri uri,{required bool delivered})"
       ],
       [
         "轨道之间分配读取名额",
@@ -25460,7 +25703,7 @@
       [
         "固定档首个媒体分片触发预读",
         "packages/adapters/lib/live_ahead.dart",
-        "void beginFixedRead(Uri uri)"
+        "void beginFixedRead(_PlaybackDemand demand)"
       ],
       [
         "短窗口保留已请求的分片",
@@ -27721,8 +27964,18 @@
       "ui.room.quality-menu",
       "ui.room.info"
     ],
-    "note": "SOOP 目录、搜索、分区各自翻页。空搜索停止，不混入推荐。主播页展示人数与观看条件，实际播放仍由当前场次决定。多条线路返回同一地址时保留选中线路。",
+    "note": "SOOP 目录、搜索、分区各自翻页。空搜索停止，不混入推荐。主播页展示人数与观看条件，实际播放仍由当前场次决定。多条线路返回同一地址时保留选中线路。原画优先，其余固定档按分辨率降序，自动档保留在末尾。同场切换复用已确认的开播时间。",
     "links": [
+      [
+        "SOOP 场次与开播时间",
+        "packages/providers/lib/soop.dart",
+        "Room _card(Room original,Json state)"
+      ],
+      [
+        "SOOP 原画与清晰度顺序",
+        "packages/providers/lib/soop.dart",
+        "static Map<String,String> _qualityMenu("
+      ],
       [
         "SOOP 界面语言与独立翻页",
         "packages/providers/lib/soop.dart",
@@ -28912,7 +29165,7 @@
       [
         "重新创建配对转发",
         "packages/application/lib/astra_application.dart",
-        "recovery=skippedOrigin?'正在重新连接':'正在重新连接原音轨'"
+        "recovery=skippedOrigin || remux?'正在重新连接':'正在重新连接原音轨'"
       ],
       [
         "自动音轨保留画质选项",
@@ -31962,8 +32215,18 @@
       "ui.tv.multi-actions",
       "ui.tv.multi-confirm"
     ],
-    "note": "同一面板按格选台，关注与历史临时排序。热门、平台分区、已关注分区按当前会话继续读取，保留原轮播顺序。",
+    "note": "同一面板按格选台，关注与历史临时排序。普通窗口热门列表和全屏选台共用分页与去重。加载更多时保留已有顺序，账号、语言或来源变化后丢弃旧页。平台分区、已关注分区按当前会话继续读取，保留原轮播顺序。",
     "links": [
+      [
+        "普通窗口热门列表续页",
+        "packages/presentation/lib/src/wall.dart",
+        "Future<void> _readPopular("
+      ],
+      [
+        "选台加载更多和重试",
+        "native/astra_ui/lib/src/multiview.dart",
+        "ValueKey('multiview-more')"
+      ],
       [
         "多画面独立排序",
         "packages/presentation/lib/src/wall_directory.dart",
@@ -35711,7 +35974,7 @@
       "ui.data.files",
       "detail.restoreWindow"
     ],
-    "note": "Android、iOS 和 macOS 在本应用目录发现旧库时，可直接预览或另选文件。桌面保留目录选择。兼容 app_settings.hive、独立 pure_live_tv.db 和主 SQLite 库，按格式读取。保留原文件及登录资料，忽略未列入可迁移设置的值。",
+    "note": "Android、iOS 和 macOS 在本应用目录发现旧库时，可直接预览或另选文件。桌面保留目录选择。兼容 app_settings.hive、独立 pure_live_tv.db 和主 SQLite 库，按格式读取。保留原文件及登录资料，忽略未列入可迁移设置的值。 已核对 Android 模拟器从 Neon 同包升级，取消、合并、重开，以及单独选择搜索记录。",
     "links": [
       [
         "覆盖安装后选择本机旧库或其他文件",
@@ -35731,7 +35994,7 @@
       [
         "个人资料中的迁移入口",
         "packages/presentation/lib/src/profile_routes.dart",
-        "(1,ClientWords.of(context,'读取旧版数据库或 Hive 文件')"
+        "(1,'读取旧版数据库或 Hive 文件'"
       ],
       [
         "电视恢复菜单按所选语言显示",
@@ -35767,6 +36030,11 @@
         "识别独立电视库后创建预览",
         "packages/adapters/lib/legacy.dart",
         "static TransferPlan _classicTelevision(TvTransfer television)"
+      ],
+      [
+        "先显示可选择的搜索记录",
+        "apps/client/lib/main.dart",
+        "title:label('搜索记录')+' · '+activity.words.length.toString()"
       ]
     ]
   },
@@ -36069,7 +36337,7 @@
       "ui.record.player",
       "site.huya"
     ],
-    "note": "画面滑动、进度条和遥控定位共用播放时钟。松手后等待实际位置，切窗后旧面板只释放自己的手势。跨 HLS 分片切换与倍速调整顺序执行。",
+    "note": "画面滑动、进度条和遥控定位共用播放时钟。松手后等待实际位置，切窗后旧面板只释放自己的手势。跨 HLS 分片切换与倍速调整顺序执行。 Windows 本地样本按正常速度播放超过 20 分钟。源时钟回到两分钟处时按下一分片恢复，快进、后退和拖动已核对画内时间码。",
     "links": [
       [
         "暂停时过滤跳转前的时间戳",
@@ -36115,6 +36383,21 @@
         "清除已过期的云进度",
         "packages/application/lib/src/cloud_progress.dart",
         "_pending=seconds>0 && seconds!=_sent?seconds:null;"
+      ],
+      [
+        "区分普通偏移与非零时间戳重置",
+        "packages/application/lib/src/replay_progress.dart",
+        "enum _ClockJump {"
+      ],
+      [
+        "同一时钟连续采样",
+        "packages/application/lib/src/replay_progress.dart",
+        "final continuous=prior!=null && gap<=1500 && prior.kind==kind"
+      ],
+      [
+        "跳过旧时钟窗口",
+        "packages/application/lib/src/replay_progress.dart",
+        "final next=archive.restartAfter("
       ]
     ]
   },
@@ -36303,7 +36586,7 @@
       [
         "整页与计划共用前台调度",
         "packages/presentation/lib/astra_presentation.dart",
-        "describeCounts:(updated,kept)=>mounted?_refreshCounts"
+        "describeCounts:(updated,kept) {"
       ],
       [
         "同期固定范围计划仅读取合并范围",
@@ -39334,7 +39617,7 @@
       [
         "搜索分页卡片上下文",
         "packages/presentation/lib/src/live_finder.dart",
-        "_DirectoryPages(matches,_open,services:s,busy:run.busy,searchResults:true"
+        "_DirectoryPages(matches,_open,"
       ],
       [
         "CC 搜索补充粉丝",
@@ -41041,12 +41324,22 @@
       [
         "旧竖排解释为明确的布局",
         "packages/presentation/lib/src/wall.dart",
-        "final effective=!_tv && vertical"
+        "final effective=_layoutSession?.vertical==true"
       ],
       [
         "改选时清理旧竖排设置",
-        "packages/presentation/lib/src/wall.dart",
-        "if (vertical) 'wallVertical':false"
+        "packages/contracts/lib/src/wall_memory.dart",
+        "if(vertical) _flagKey:false"
+      ],
+      [
+        "布局、分格与编辑方案一起提交",
+        "packages/presentation/lib/src/wall_restore.dart",
+        "bool _saveArrangement("
+      ],
+      [
+        "保护已导入的布局与跨窗口编辑",
+        "packages/contracts/lib/src/wall_memory.dart",
+        "final class WallLayoutSession {"
       ],
       [
         "多画面竖排标签",
@@ -44812,7 +45105,7 @@
       [
         "选择旧安装或资料目录",
         "packages/presentation/lib/src/profile_routes.dart",
-        "(8,ClientWords.of(context,'选择旧版资料目录')"
+        "(8,'选择旧版资料目录'"
       ],
       [
         "备份分类的桌面目录入口",
@@ -46629,7 +46922,7 @@
       [
         "分区翻页兼容较慢来源",
         "packages/presentation/lib/src/wall_directory.dart",
-        "final deadline=source.site.id=='tiktok'?32:20;"
+        "Future<void> loadPage()=>next().timeout("
       ],
       [
         "横竖布局共用搜索框",
@@ -47039,7 +47332,7 @@
       "setting.auto_switch_candidate_limit",
       "setting.auto_switch_fallback"
     ],
-    "note": "#285、#332。手机界面可开启遥控器上下键换台，焦点在画面上才接收，单次按键只换一次。平台异常确认后优先其他来源。电视换台列表复用当前快照。",
+    "note": "#285、#332。手机界面可开启遥控器上下键换台，焦点在画面上才接收，单次按键只换一次。平台异常确认后优先其他来源。关注刷新完成后，播放中的房间列表同步更新。电视保留当前选中位置，新增房间追加在末尾。",
     "links": [
       [
         "遥控器换台偏好",
@@ -47072,7 +47365,22 @@
         "if (broken.update(source,(n)=>n+1,ifAbsent:()=>1)>=2)"
       ],
       [
-        "房间列表保持一次快照",
+        "关注任务完成时同步选房面板",
+        "packages/presentation/lib/astra_presentation.dart",
+        "void _followWorkChanged()"
+      ],
+      [
+        "手机与桌面保留筛选条件并更新关注",
+        "packages/presentation/lib/src/room_switch.dart",
+        "void _reloadFollows()"
+      ],
+      [
+        "电视保留原位置并追加新房间",
+        "packages/presentation/lib/src/tv_stations.dart",
+        "_order.addAll(_entries.keys.where("
+      ],
+      [
+        "打开房间列表时读取最新资料",
         "packages/presentation/lib/src/tv_stations.dart",
         "final choices=_StationChoices(room,library,["
       ],
@@ -47129,7 +47437,7 @@
       [
         "资料概览只读取关注和历史计数",
         "packages/presentation/lib/src/profile_routes.dart",
-        "s.library.favoriteCount.toString()"
+        "'follows':s.library.favoriteCount"
       ],
       [
         "遥控器换台设置备份",
@@ -47472,7 +47780,7 @@
     "screens": [
       "route.LivePlay"
     ],
-    "note": "Windows 本地 HLS 已核对模型故障、同房重试和恢复。公开直链实测中途开启翻译与自动选档，换台后显示新房间英中字幕。Windows FFmpeg 6 在此路径跳过实验性 WebVTT。长播待验。",
+    "note": "Windows 本地 HLS 已核对模型故障、同房重试和恢复。公开直链实测中途开启翻译与自动选档，换台后显示新房间英中字幕。Windows FFmpeg 6 在此路径跳过实验性 WebVTT。长播待验。切换画质时解绑旧取音和字幕。旧解码器稍后退出仍保留新字幕，隐藏原字幕失败则释放旧轨道。",
     "links": [
       [
         "模型恢复与房间检查",
@@ -47523,6 +47831,21 @@
         "双语字幕层",
         "native/astra_ui/lib/src/live_caption_overlay.dart",
         "class LiveCaptionOverlay extends StatefulWidget"
+      ],
+      [
+        "同时解绑旧音频和字幕",
+        "packages/application/lib/src/translation/translation_session_controller.dart",
+        "final closing = <Future<void>>[];"
+      ],
+      [
+        "按解码器释放字幕",
+        "packages/application/lib/src/translation/media_resource_arbiter.dart",
+        "Future<void> release(String playerId, {SubtitleTrackSource? source})"
+      ],
+      [
+        "清理过期的房间状态",
+        "packages/application/lib/src/translation/translation_session_controller.dart",
+        "Future<bool> _releaseSubtitleOwner("
       ]
     ]
   },

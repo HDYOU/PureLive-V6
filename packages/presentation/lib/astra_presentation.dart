@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:collection' show ListBase, Queue;
-import 'dart:convert' show jsonEncode;
 import 'dart:ui' as ui;
 import 'dart:math' as math;
 
@@ -200,6 +199,7 @@ class Services {
     required this.openFile,
     required this.transfer,
     required this.transferItem,
+    this.hasPriorInstallation=false,
     required this.manageTv,
     required this.manageAccounts,
     required this.accountSites,
@@ -285,6 +285,7 @@ class Services {
   final Widget? Function(String path)? accountPage;
   final Widget? Function(String path)? dataPage;
   final Future<void> Function(BuildContext,int) transferItem;
+  final bool hasPriorInstallation;
   final WallpaperShelf wallpapers;
   final Future<String?> Function(BuildContext) receiveText;
   final TranslationHost? translation;
@@ -664,7 +665,7 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
     if (!mounted || _pendingWelcome || occupied || nav == null || _dock._moving || _exitInProgress ||
         FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() != null) return false;
     final p = playback.currentState;
-    return p == null ? !pushing && !nav.canPop() : p.interruptible;
+    return p == null ? !pushing && !nav.canPop() : p.canInterruptPlayback;
   }
 
   Future<void> _interrupt(Room target,AgendaDelivery deliver) async {
@@ -674,7 +675,7 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
       await _openRoom(target,deliver:deliver);
     } else {
       deliver(() {
-        if(!identical(playback.currentState,p) || !p.interruptible) return false;
+        if(!identical(playback.currentState,p) || !p.canInterruptPlayback) return false;
         p.interrupt(target);
         return true;
       });
@@ -683,7 +684,7 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
 
   void _backupNotice(String message) {
     final ctx = navigator.currentState?.overlay?.context;
-    if (mounted && ctx != null && ctx.mounted) notice(ctx,message);
+    if (mounted && ctx != null && ctx.mounted) notice(ctx,ClientWords.of(ctx,message));
   }
 
   bool _updateChecked=false;
@@ -800,7 +801,7 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
     final screen=playback.currentState;
     if (_dock.ready && navigator.currentState?.canPop()==false) {
       unawaited(open(room));
-    } else if (screen!=null && screen.interruptible) {
+    } else if (screen!=null && screen.canInterruptPlayback) {
       unawaited(screen.switchTo(room));
     } else if(!pushing && navigator.currentState?.canPop()==false) {
       unawaited(open(room));
@@ -1024,8 +1025,9 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
     try {
       if (music!=null) await music.yieldToRoom();
       if (!ready()) return;
-      final screen=_RoomScreen(s,room,origin:source,related:origin is _RelatedOrigin,refreshFollows:refresh,key:playback,
-          rotation:origin is _RelatedOrigin?origin.plan:null,onVideoEnded:onVideoEnded,
+      final screen=_RoomScreen(s,room,origin:source,related:origin is _RelatedOrigin,refreshFollows:refresh,followUpdates:_followUpdates,key:playback,
+          rotation:origin is _RelatedOrigin?origin.plan:null,page:origin is PageChannels?origin:null,
+          onVideoEnded:onVideoEnded,
           dock:_dock.available?_dock:null);
       await _handoff(s).present(nav,_playerRoute(screen),onPopped:_playerPopped,deliver:(push) {
         if (!ready()) return false;
@@ -1249,6 +1251,15 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
     _followsChanged();
   }
 
+  // Player dialogs can be visible while the library route is covered.
+  // Notify them once at the end of a pass, never on each progress update.
+  final _followUpdates=ValueNotifier<int>(0);
+  void _followWorkChanged() {
+    if (!mounted) return;
+    if (!work.running) _followUpdates.value++;
+    _followsChanged();
+  }
+
   void _followsChanged() {
     if (!mounted) return;
     // Recording plans and alert observations continue. Do not read and sort
@@ -1302,7 +1313,7 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
   late final work=FollowWork(store,FollowRefresh(s.catalog,store),
       progress:_reportFollowProgress,
       alerts:s.recorder.owner && s.alerts is AlertScopeEvents?s.alerts as AlertScopeEvents:null,
-      change:_followsChanged,
+      change:_followWorkChanged,
       observed:(quiet){
         final monitor=s.agenda.beginMonitorObservation();
         final service=s.alerts;
@@ -1311,8 +1322,13 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
           service?.observed(room,quiet:quiet,requested:requested);
         };
       },
-      describeCounts:(updated,kept)=>mounted?_refreshCounts(context,updated,kept):'',
-      message:(value){ if (mounted) _backupNotice(ClientWords.of(context,value)); });
+      // This State builds MaterialApp. Resolve messages below its locale
+      // delegate, including counts which need interpolation before display.
+      describeCounts:(updated,kept) {
+        final ctx=navigator.currentState?.overlay?.context;
+        return mounted && ctx!=null && ctx.mounted ? _refreshCounts(ctx,updated,kept) : '';
+      },
+      message:_backupNotice);
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -1334,6 +1350,7 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
     work.dispose();
     _progressHold?.cancel();
     _followProgress.dispose();
+    _followUpdates.dispose();
     s.desktop?.confirm=null;
     s.desktop?.records=null;
     s.control.detach();
@@ -1908,6 +1925,23 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
       Expanded(child: child),
     ],
   );
+  bool _reviewingPrior=false;
+  Future<void> _openPrior(BuildContext ctx) async {
+    if (_reviewingPrior || !mounted || !s.recorder.owner || _dock._top is PopupRoute) return;
+    _reviewingPrior=true;
+    try {
+      await s.transferItem(ctx,1);
+      if (!mounted) return;
+      setState(() {
+        _followList.clear();
+        _loadInterface();
+        background=s.wallpapers.current();
+      });
+    } finally {
+      _reviewingPrior=false;
+    }
+  }
+
   Widget body(BuildContext ctx, ValueChanged<bool> bulk) {
     if (tab!=0) _followList.clear();
     if (tv && tab>=13 && tab<=22) {
@@ -1971,6 +2005,7 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
             return _visibleFollowCard(row,r,annotations,audience.caption(r,order:ordering),watches);
           },
           onSearch: search,
+          onMigrate:s.hasPriorInstallation && s.recorder.owner ? ()=>_openPrior(ctx) : null,
           onOpen: (r) => open(byKey[r.id]!),
           onOpenFrom: (r,visible) => open(byKey[r.id]!,
               origin:visible.map((key)=>byKey[key]).whereType<Room>()),
@@ -1990,6 +2025,7 @@ class _ClientState extends State<PureClient> with WidgetsBindingObserver,_ViewUp
               (n)=>setState(()=>store.setPreference('favoritePageSize',n)),
           jump:store.preference('page_show_goto_button')!=false,
           tools:_openRefresh,
+          pagePlayback:(ids)=>_pagePlayback(ctx,s,open,()=>ids().map((id)=>byKey[id]).whereType<Room>()),
           orderName:ordering.title,
           onSort:(items) async {
             if(await _roomOrder(ctx,s,'favorites',items,snapshot:rooms,specialOnly:_specialOnly,

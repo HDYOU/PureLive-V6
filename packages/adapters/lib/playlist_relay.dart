@@ -6,7 +6,7 @@ import 'live_sequence.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
-import 'recordings.dart' show LiveFragment,splitLiveFlv,liveFragmentMaxSeconds,hasTransportPayload;
+import 'recordings.dart' show LiveFragment,splitLiveFlv,pipeLiveFlv,liveFragmentMaxSeconds,hasTransportPayload;
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -66,16 +66,28 @@ final class LocalHls implements PlaylistRelay {
 
   Future<LocalPlaylist?> buffered(String site,Line line,int mib) => _start(site,line,mib:mib);
 
+  // Only a redirect from the official FLV endpoint can select an edge.
+  // Never admit an edge URL as the initial provider URL.
+  static bool _huyaEdge(Uri origin,Uri next) =>
+      origin.host.endsWith('.flv.huya.com') && origin.path.endsWith('.flv') &&
+      next.pathSegments.isNotEmpty && next.pathSegments.last==origin.pathSegments.last &&
+      (next.host.endsWith('.mobgslb.tbcache.com') || next.host.endsWith('.bytefcdnrd.com'));
+
   Future<LocalPlaylist?> _start(String site,Line line,{int? mib}) async {
     final pair=line.hlsPair;
     if (line.lease!=null || line.audioOnly) return null;
     final flv=line.isFlvStream;
-    if(flv ? mib==null || cacheRoot==null : !line.isLivePlaylist) return null;
+    // The Windows player cannot demux the legacy CodecID 12 used on
+    // these two public FLV sources. Keep this fallback off the disk and
+    // leave platform-native playback alone on all other hosts.
+    final pipe=flv && mib==null && Platform.isWindows &&
+        (site=='douyu' && line.codec=='hevc' || site=='huya' && line.requestedCodec=='h265');
+    if(flv ? !pipe && (mib==null || cacheRoot==null) : !line.isLivePlaylist) return null;
     final guest=TwitCastingSession.open(site,line.uri);
     final zones = switch (site) {
       'bilibili' when mib!=null => const ['bilivideo.com','bilivideo.cn','bilibili.com'],
-      'douyu' when mib!=null => const ['douyucdn.cn','douyucdn2.cn','douyu.com'],
-      'huya' when mib!=null => const ['huya.com','huyalive.com','msstatic.com'],
+      'douyu' when mib!=null || pipe => const ['douyucdn.cn','douyucdn2.cn','douyu.com'],
+      'huya' when mib!=null || pipe => const ['huya.com','huyalive.com','msstatic.com'],
       'chzzk' when pair!=null => const ['akamaized.net'],
       'chzzk' when mib!=null => const ['pstatic.net','naver.com','naver.net','akamaized.net'],
       'picarto' when mib!=null || pair!=null => const ['picarto.tv'],
@@ -92,7 +104,8 @@ final class LocalHls implements PlaylistRelay {
     };
     bool accepts(Uri uri) => guest!=null?guest.allows(uri):pair!=null?HlsPair.permits(site,uri,master:line.uri):uri.scheme == 'https' && uri.userInfo.isEmpty &&
         uri.port == 443 && !uri.hasFragment && uri.toString().length <= 16384 &&
-        zones.any((zone) => uri.host == zone || uri.host.endsWith('.' + zone));
+        (zones.any((zone) => uri.host == zone || uri.host.endsWith('.' + zone)) ||
+            pipe && site=='huya' && _huyaEdge(line.uri,uri));
     const allowed = {'user-agent','referer','origin','accept','accept-language'};
     if (!accepts(line.uri) || line.headers.keys.any((k)=>!allowed.contains(k.toLowerCase()))) return null;
     try {
@@ -105,7 +118,9 @@ final class LocalHls implements PlaylistRelay {
       final spool=mib!=null && root!=null && pair==null ? _SegmentStore(root,mib) : null;
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4,0);
       final parallel=!flv && (guest!=null || const {'soop','twitch','youtube'}.contains(site));
+      if (pipe) return _FlvPipe(server,line,accepts,settings);
       return _LocalHls(server,line.uri,accepts,(_)=>line.headers,settings,
+          youtubeEdges:site=='youtube' && guest==null,
           parallel:parallel,guest:guest,ahead:!parallel && !flv && pair==null,store:spool,flv:flv,pair:pair,
           refresh:line.validity==null || pair!=null?null:_RelayRefresh(line));
     } on SocketException {
@@ -289,6 +304,11 @@ final class _RenditionObserverState {
       <int, HlsObservedSegment>{};
 }
 
+final class _FlvPipe extends _LocalHls implements RemuxedFlv {
+  _FlvPipe(HttpServer server,Line line,bool Function(Uri) accepts,Library? settings)
+      : super(server,line.uri,accepts,(_)=>line.headers,settings,flv:true);
+}
+
 final class _DirectLiveHls extends _LocalHls implements DirectLivePlaylist {
   _DirectLiveHls(HttpServer server,Uri entry,bool Function(Uri) accepts,Library? settings)
       : super(server,entry,accepts,(_)=>const {},settings);
@@ -301,8 +321,8 @@ final class _DirectLiveHls extends _LocalHls implements DirectLivePlaylist {
 }
 
 final class _LocalHls implements ObservableLocalPlaylist, RollingPlaylist, RefreshablePlaylist, LiveReadControl, SelectablePlaylist {
-  _LocalHls(this._server, this._master, this._accepts, this._headers,this.settings,{bool parallel=false,bool ahead=false,this.store,bool flv=false,this.refresh,this.pair,this.packets,this.guest}) {
-    if(flv) _flv=_FlvWindow(this,store!);
+  _LocalHls(this._server, this._master, this._accepts, this._headers,this.settings,{this.youtubeEdges=false,bool parallel=false,bool ahead=false,this.store,bool flv=false,this.refresh,this.pair,this.packets,this.guest}) {
+    if(flv) _flv=_FlvWindow(this);
     if (parallel) _live = _LiveAhead(this);
     if (ahead) _ahead = _LookAhead(this);
     _server.idleTimeout = const Duration(seconds:30);
@@ -474,7 +494,9 @@ final class _LocalHls implements ObservableLocalPlaylist, RollingPlaylist, Refre
   _FlvWindow? _flv;
   _ArchiveWindow? archive;
   @override
-  Future<bool>? get producerLost=>_flv?._lost.future;
+  // For a continuous MP4 the decoder sees EOF itself, after its buffered
+  // frames. A playlist reader instead needs the producer's explicit signal.
+  Future<bool>? get producerLost=>store==null?null:_flv?._lost.future;
   @override
   RewindUsage? get usage=>store?.usage;
   _LookAhead? _ahead;
@@ -491,6 +513,7 @@ final class _LocalHls implements ObservableLocalPlaylist, RollingPlaylist, Refre
   }
   final HttpServer _server;
   final Uri _master;
+  final bool youtubeEdges;
   int Function(List<String> labels)? _chooseVariant;
   final bool Function(Uri) _accepts;
   final TwitCastingSession? guest;
@@ -511,7 +534,8 @@ final class _LocalHls implements ObservableLocalPlaylist, RollingPlaylist, Refre
   String get _origin => 'http://127.0.0.1:' + _server.port.toString();
 
   @override
-  late final Uri entry = Uri.parse('$_origin/$_prefix/master.m3u8');
+  late final Uri entry = Uri.parse(_flv!=null && store==null
+      ? '$_origin/$_prefix/watch.mp4' : '$_origin/$_prefix/master.m3u8');
 
   // Only opt-in local playlists need a menu. A choice is bound to a
   // resolution and bandwidth, not the position of a variant in a response.
@@ -801,6 +825,7 @@ final class _LocalHls implements ObservableLocalPlaylist, RollingPlaylist, Refre
   Future<void> _serve(HttpRequest request) async {
     final sink = request.response;
     _PlaybackDemand? demand;
+    _PlaybackTrack? refreshing;
     ({_ArchiveOpening opening,int index})? openingRead;
     var delivered=false;
     StreamIterator<List<int>>? probe;
@@ -912,8 +937,13 @@ final class _LocalHls implements ObservableLocalPlaylist, RollingPlaylist, Refre
       }
       String? manifest;
       if (request.method=='GET' && !_suspended) {
-        if (guest!=null && root && whole) {
-          manifest=await _live?._tracks[remote]?.takeRefresh();
+        if (root && whole && selection==null) {
+          final track=_live?._tracks[remote];
+          if (track!=null && track.canShareRefresh) {
+            refreshing=track;
+            track._foregroundRefreshes++;
+            manifest=await track.takeRefresh();
+          }
         } else if (binding!=null && (remote==binding.audio || remote==binding.video)) {
           final reply=await _pairedPlaylist(binding,remote);
           if (_closed || reply.status!=200) {
@@ -937,20 +967,29 @@ final class _LocalHls implements ObservableLocalPlaylist, RollingPlaylist, Refre
         demand=_live?.request(remote);
         final track=demand?.track;
         final init=_guestInit;
-        final cached=item?.isInit==true && init?.uri==remote ? init!.piece :
-            track!=null?await track.take(remote):await _ahead?.read(remote);
-        if (_closed) return;
-        if (cached != null) {
-          final length = cached.bytes.length;
-          sink.headers.set('Cache-Control','no-store');
-          sink.headers.set('Accept-Ranges','bytes');
-          if (cached.type != null) sink.headers.set('Content-Type',cached.type!);
-          if (range != null) {
-            sink.statusCode = HttpStatus.partialContent;
-            sink.headers.set('Content-Range','bytes 0-'+(length-1).toString()+'/'+length.toString());
+        var sent=false;
+        void send(int length,String? type,Uint8List bytes) {
+          if (!sent) {
+            sink.headers.set('Cache-Control','no-store');
+            sink.headers.set('Accept-Ranges','bytes');
+            if (type!=null) sink.headers.set('Content-Type',type);
+            if (range!=null) {
+              sink.statusCode=HttpStatus.partialContent;
+              sink.headers.set('Content-Range','bytes 0-'+(length-1).toString()+'/'+length.toString());
+            }
+            sink.contentLength=length;
+            sink.bufferOutput=false;
+            sent=true;
           }
-          sink.contentLength = length;
-          sink.add(cached.bytes);
+          sink.add(bytes);
+        }
+        final cached=item?.isInit==true && init?.uri==remote ? init!.piece :
+            track!=null?await track.take(remote,send):await _ahead?.read(remote);
+        // Never append a second GET to a partial response after a failed or
+        // cancelled read. The declared length makes truncation visible.
+        if (_closed || sent && cached==null) return;
+        if (cached != null) {
+          if (!sent) send(cached.bytes.length,cached.type,cached.bytes);
           if (captureMap) _ObservedMedia(this)._rememberMap(path,cached.bytes);
           disk?.accept(path,cached.bytes,generation);
           if (tap != null && cached.bytes.length <= _tapLimit &&
@@ -962,7 +1001,7 @@ final class _LocalHls implements ObservableLocalPlaylist, RollingPlaylist, Refre
           return;
         }
       }
-      final result = await _request(remote,range:!playlist && range != null &&
+      final result = await _request(remote,demand:demand,media:!playlist,range:!playlist && range != null &&
           RegExp(r'^bytes=\d+-\d*$').hasMatch(range) ? range : null);
       sink.headers.set('Cache-Control','no-store');
       if (![200,206].contains(result.statusCode)) {
@@ -1069,6 +1108,7 @@ final class _LocalHls implements ObservableLocalPlaylist, RollingPlaylist, Refre
       try { await probe?.cancel(); } catch (_) {}
       if (openingRead!=null) openingRead.opening.received(openingRead.index,delivered);
       try { await sink.close(); } catch (_) { delivered=false; }
+      if (refreshing!=null) refreshing._foregroundRefreshes--;
       if (demand!=null) _live?.release(demand,delivered:delivered);
     }
   }

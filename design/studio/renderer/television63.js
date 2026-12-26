@@ -162,7 +162,9 @@ function tvStations63(s,at){
  rows.forEach((row,index)=>{
   const i=feed.top+index,item=feed.rooms[i];
   row.index=index;row.station=i;row.action='station:'+i;
-  row.t=item.host;row.hint=item.title;row.selected=i===feed.playing;
+  row.selected=i===feed.playing;
+  row.t=item.title;
+  row.hint=row.selected?item.host:(item.live?'直播中':'未开播')+' · '+item.host;
   row.value=row.selected?'播放中':'';row.sz=19;
   row.b=[762,100+index*87,482,79]
  });
@@ -176,7 +178,7 @@ function tvStationBoard63(page,nodes,layout){
   const exact=tvAtlas63.rooms.findIndex(r=>r[2]===host);
   const pic=exact<0?j%tvAtlas63.rooms.length:exact;
   const title=exact<0?'直播现场 · '+host:tvAtlas63.rooms[pic][1];
-  return {host,title,pic,source:exact}
+  return {host,title,pic,source:exact,live:j%4!==3}
  });
  const interactive=nodes.filter(n=>n.action);
  const top=page.num===246?0:rooms.length-interactive.length;
@@ -193,6 +195,23 @@ function tvState63(route=id+'@'+mode,rewind=false){
  const page=tvAtlas63.pages[route],layout=page[profile==='tvwide'?'wide':'normal'];
  const nodes=layout.nodes.map(n=>({...n}));
  if(page.num===246||page.num===247)return tvStationBoard63(page,nodes,layout);
+ if(page.num===140){
+  const add=nodes.find(n=>n.action==='批量选择');
+  add.t=add.action='批量添加';
+  nodes.splice(nodes.indexOf(add)+1,0,{k:'item',t:'批量移出',action:'批量移出'});
+  nodes.filter(n=>n.action).forEach((n,i)=>n.b=[762,107+i*74,482,66])
+ }
+ if(page.num===152||page.num===153){
+  const options=page.num===152?['关注','直播中关注','历史','当前列表']:['全选','反选','取消选择'];
+  const top=360-(110+options.length*70)/2;
+  nodes.find(n=>n.k==='panel').b=[305,top,670,110+options.length*70];
+  nodes.find(n=>n.t===page.title).b=[341,top+18,598,50];
+  nodes.splice(nodes.findIndex(n=>n.action));
+  for(const [i,t] of options.entries()){
+   const selected=page.num===152&&i===0;
+   nodes.push({k:'item',t,action:t,b:[341,top+79+i*70,598,60],selected,value:selected?'✓':''})
+  }
+ }
  if(page.num===213){
   // The sample offers two actual renditions. Keep the other labels and
   // reasons visible, but don't turn them into remote-control targets.
@@ -360,7 +379,11 @@ function tvState63(route=id+'@'+mode,rewind=false){
   nodes.push({k:'item',t:'关闭',b:[762,574,482,58],action:'关闭',index:nodes.filter(n=>n.action).length})
  }
  if(![2,65,67,128,224,227,230,245].includes(page.num)){
-  return {page,nodes,interactive:nodes.filter(n=>n.action),index:layout.initial,chosen:new Set(),moving:null,change:'',channel:0}
+  // Layouts can insert or replace controls. Navigation uses this final
+  // order for both the focus ring and the action dispatched on confirm.
+  const interactive=nodes.filter(n=>n.action);
+  interactive.forEach((n,i)=>n.index=i);
+  return {page,nodes,interactive,index:layout.initial,chosen:new Set(),moving:null,change:'',channel:0}
  }
  // Leave the existing title, rail, spacing and grid intact. Additional
  // actions use the same focus order as the generated controls.
@@ -434,7 +457,7 @@ function television63(s=tvState63(),preview=null){
   const style='left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px;'+(rowSize?'font-size:'+rowSize+'px;':'');
   const cls='telEl tel-'+k+(settingsRow?' telMenuRow':'')+(tone&&!tone.startsWith('#')?' tel-'+tone:'')+(n.selected?' telChosen':'')+(action&&s.index===n.index?' tvfocus':'')+(s.moving!=null&&s.index===n.index?' telLift':'');
   const m=n.metric;
-  const attrs=n.lockedTier?' role="button" aria-disabled="true" aria-label="'+safe(t+' '+v)+'"':m?' data-tel="'+n.index+'" role="slider" aria-label="'+safe(t)+'" aria-valuemin="'+m.min+'" aria-valuemax="'+m.max+'" aria-valuenow="'+m.now+'" aria-valuetext="'+safe(v)+'"':k==='progress'&&action?' data-tel="'+n.index+'" role="slider" aria-label="'+safe(action)+'" aria-valuemin="0" aria-valuemax="'+(n.total??263)+'" aria-valuenow="'+(n.elapsed??73)+'" aria-valuetext="'+safe(t+' / '+v)+'"':action?' data-tel="'+n.index+'" role="button" aria-label="'+safe(t+((n.recent!=null||action.startsWith('message:'))&&hint?' '+hint:'')+(v?' '+v:''))+'"':'';
+  const attrs=n.lockedTier?' role="button" aria-disabled="true" aria-label="'+safe(t+' '+v)+'"':m?' data-tel="'+n.index+'" role="slider" aria-label="'+safe(t)+'" aria-valuemin="'+m.min+'" aria-valuemax="'+m.max+'" aria-valuenow="'+m.now+'" aria-valuetext="'+safe(v)+'"':k==='progress'&&action?' data-tel="'+n.index+'" role="slider" aria-label="'+safe(action)+'" aria-valuemin="0" aria-valuemax="'+(n.total??263)+'" aria-valuenow="'+(n.elapsed??73)+'" aria-valuetext="'+safe(t+' / '+v)+'"':action?' data-tel="'+n.index+'" role="button" aria-label="'+safe(t+((n.station!=null||n.recent!=null||action.startsWith('message:'))&&hint?' '+hint:'')+(v?' '+v:''))+'"':'';
   const tinyStep=s.page.num===212&&(action==='后退 10 秒'||action==='快进 10 秒');
   const reactions=s.page.num===131&&action?.startsWith('message:')&&hint?.includes('[赞]');
   const episode=s.sampleEpisode??1;

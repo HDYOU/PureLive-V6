@@ -18,8 +18,17 @@ String _secondRoomLabel(Room item) {
 /// when scrolled into view, then re-read the selected key on confirmation.
 /// This keeps focus stable if another window edits or reorders the shelf.
 final class _StationChoices {
-  _StationChoices(this.active, Library library, Iterable<Room> origin)
-      : _lookup=library is LibraryIndex ? library as LibraryIndex : null {
+  _StationChoices(this.active,this.library,this.origin) {
+    reload();
+  }
+  final Library library;
+  final List<Room> origin;
+  late final LibraryIndex? _lookup=library is LibraryIndex ? library as LibraryIndex : null;
+
+  void reload() {
+    _entries.clear();
+    _direct.clear();
+    _recent.clear();
     void add(Iterable<Room> candidates) {
       for (final room in candidates) {
         if (room.id.source=='replay' || room.timeshift!=null) continue;
@@ -42,15 +51,17 @@ final class _StationChoices {
     }
     _entries[active.id.key]=null;
     _direct[active.id.key]=active;
-    _order=_entries.keys.toList(growable:false);
+    // Preserve the identity under a held remote key. Deleted slots stay
+    // disabled until the next opening. New candidates append in shelf order.
+    final known=_order.toSet();
+    _order.addAll(_entries.keys.where((key)=>!known.contains(key)));
   }
 
   final Room active;
-  final LibraryIndex? _lookup;
   final _entries=<String,StoredShelf?>{};
   final _direct=<String,Room>{};
   final _recent=<String,Room>{};
-  late final List<String> _order;
+  final _order=<String>[];
   int get length=>_order.length;
   int get selected=>_order.indexOf(active.id.key);
 
@@ -207,9 +218,11 @@ extension _RoomChooser on _Playing {
     try {
       final library = widget.s.library;
       final snapshot=room.id,visit=remoteGeneration;
+      final activeGroup=_activeGroup;
+      final source=activeGroup??(widget.related?const <Room>[]:widget.origin);
       final choices=_StationChoices(room,library,[
         if (room.id.source=='iptv') ...widget.s.guide.forChannel(room),
-        ...?_activeGroup,
+        ...?activeGroup,
       ]);
       final result = await showGeneralDialog<_RoomPick>(context:context,
         barrierDismissible:true,barrierLabel:ClientWords.of(context,'关闭房间列表'),
@@ -217,7 +230,7 @@ extension _RoomChooser on _Playing {
         transitionBuilder:(_,animation,_,child) => SlideTransition(
           position:Tween<Offset>(begin:const Offset(1,0),end:Offset.zero)
             .animate(CurvedAnimation(parent:animation,curve:Curves.easeOut)),child:child),
-        pageBuilder:(_,_,_) => _StationList(choices,widget.s,_rotation!=null));
+        pageBuilder:(_,_,_) => _StationList(choices,widget.s,_rotation!=null,widget.followUpdates,source));
       if(result==null || !mounted || leaving || room.id!=snapshot || visit!=remoteGeneration ||
           ModalRoute.isCurrentOf(context)!=true) return;
       if(result.settings) {
@@ -241,7 +254,9 @@ extension _RoomChooser on _Playing {
 }
 
 class _StationList extends StatefulWidget {
-  const _StationList(this.rooms,this.s,this.rotating);
+  const _StationList(this.rooms,this.s,this.rotating,this.followUpdates,this.source);
+  final List<Room> source;
+  final ValueListenable<int> followUpdates;
   final Services s;
   final bool rotating;
   final _StationChoices rooms;
@@ -267,6 +282,14 @@ class _StationListState extends State<_StationList> with _PlaybackPanel<_Station
     }
     return true;
   }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.followUpdates.addListener(_reloadStations);
+  }
+
+  void _reloadStations() => setState(widget.rooms.reload);
 
   late int index = widget.rooms.selected;
   final scroll = ScrollController();
@@ -320,9 +343,10 @@ class _StationListState extends State<_StationList> with _PlaybackPanel<_Station
     try {
       final result=await _roomSheet<_RoomPick>(context,
         _QueueEditor(widget.s,current:widget.rooms.active,
-            candidate:candidate,rotating:widget.rotating),
+            candidate:candidate,origin:widget.source,rotating:widget.rotating),
         width:478,label:ClientWords.of(context,'关闭轮播列表'));
-      if(!mounted || _leaving || result==null || ModalRoute.isCurrentOf(context)!=true) return;
+      if(!mounted || _leaving || ModalRoute.isCurrentOf(context)!=true) return;
+      if(result==null) { _reloadStations();return; }
       _leaving=true;
       Navigator.pop(context,result);
     } finally {
@@ -385,6 +409,7 @@ class _StationListState extends State<_StationList> with _PlaybackPanel<_Station
     WidgetsBinding.instance.addPostFrameCallback((_) => _align());
   }
   @override void dispose() {
+    widget.followUpdates.removeListener(_reloadStations);
     _cancelHold();
     _focus.dispose();
     scroll.dispose();
@@ -428,7 +453,11 @@ class _StationListState extends State<_StationList> with _PlaybackPanel<_Station
               itemExtent:step,itemBuilder:(context,i) {
                 final item = widget.rooms.at(i);
                 final focused = index == i, active = item?.id == widget.rooms.active.id;
-                final subtitle = item==null?'':_secondRoomLabel(item);
+                final subtitle = item==null?'':[
+                  if (!active && item.status==Broadcast.live) ClientWords.of(context,'直播中'),
+                  if (!active && item.status==Broadcast.offline) ClientWords.of(context,'未开播'),
+                  _secondRoomLabel(item),
+                ].where((part)=>part.isNotEmpty).join(' · ');
                 final title = item==null?ClientWords.of(context,'房间已变化'):_primaryRoomLabel(item);
                 return _tvQueueEntry(context,title:title,subtitle:subtitle,showSubtitle:showSubtitle,
                     active:active,focused:focused,activePage:activePage,menu:menu,detail:detail,

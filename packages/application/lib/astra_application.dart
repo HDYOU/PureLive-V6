@@ -67,6 +67,7 @@ part 'src/wall_quality.dart';
 part 'src/line_preparation.dart';
 part 'src/quality_order.dart';
 part 'src/live_line_trial.dart';
+part 'src/live_recovery.dart';
 part 'src/video_segments.dart';
 
 enum DataPath { other,mobile,offline }
@@ -396,6 +397,7 @@ final class WatchSession {
     _trial=null;
     final ticket = choices.begin(current.room, quality ? ChoiceField.quality : ChoiceField.line);
     final request = ++_request, epoch = _epoch;
+    _lineRequest=request;
     final wall = _wallQuality;
     wall?.switching = request;
     try {
@@ -433,6 +435,7 @@ final class WatchSession {
       if (quality) wall?._manual = true;
       return _saveChoice(ticket,media,index);
     } finally {
+      if (_lineRequest==request) _lineRequest=null;
       if (wall != null && wall.switching == request) {
         wall.switching = null;
         wall.ready(this);
@@ -462,8 +465,9 @@ final class WatchSession {
         store.preference('livePlayRewind')==true;
   }
   final _attempted = <int>{};
+  WeakReference<Line>? _lastRenderedLine;
   int _request = 0;
-  int? _variantRequest;
+  int? _variantRequest, _lineRequest;
   bool _usedSoftware = false;
   int? _compatibilityVisit;
   bool get softwareForVisit=>_compatibilityVisit==_visit;
@@ -662,6 +666,7 @@ final class WatchSession {
     return line.audioOnly || line.mayBeVoice && device is DetectedVoiceInput && device.audioOnlyInput;
   }
   StreamSubscription<Failure>? _errors;
+  _LiveWaits? _waits;
   StreamSubscription<void>? _end;
   Stage _stage = Stage.idle;
   Stage get stage => _stage;
@@ -685,6 +690,7 @@ final class WatchSession {
     }
     final entered = _stage != Stage.playing && next == Stage.playing;
     _stage = next;
+    if (entered || _waits!=null && next!=Stage.playing) _observeLiveWaits();
     final relay=_playlist;
     if (relay is LiveReadControl) {
       relay.suspendReads(next!=Stage.playing && next!=Stage.buffering);
@@ -692,6 +698,10 @@ final class WatchSession {
     if (next != Stage.playing) _prepared.clear();
     if (!_disposed) {
       if (entered) {
+        final lines=info?.lines;
+        if (lines!=null && selected>=0 && selected<lines.length) {
+          _lastRenderedLine=WeakReference(lines[selected]);
+        }
         _stableFrom = clock();
         _prepared.arm(this);
       }
@@ -781,7 +791,9 @@ final class WatchSession {
       local=await archive(target.id.source,source,size);
     }
     final relay=catalog.livePlaylist;
-    if (local==null && _owns(token) && (source.isLivePlaylist || source.hlsPair!=null) && relay!=null) {
+    final legacyFlv=source.isFlvStream && (source.codec=='hevc' || source.requestedCodec=='h265') &&
+        const {'douyu','huya'}.contains(target.id.source);
+    if (local==null && _owns(token) && (source.isLivePlaylist || source.hlsPair!=null || legacyFlv) && relay!=null) {
       local=await relay(target.id.source,source);
       if (local is DirectLivePlaylist && _owns(token)) {
         final quality=_initialQuality;
@@ -789,7 +801,7 @@ final class WatchSession {
       }
     }
     final device=_active;
-    var label='hls';
+    var label=local is RemuxedFlv?'mp4':'hls';
     if (local==null && _owns(token) && source.isFlvStream && device is FlvAudioRelayProvider) {
       local=await (device as FlvAudioRelayProvider).prepareFlvAudio(source);
       label='flv';
@@ -940,6 +952,8 @@ final class WatchSession {
   Future<void> _release({bool exiting=false}) {
     final reusable=exiting && _starting==null && _pausing==null && _pausedFailure==null &&
         (_stage==Stage.playing || _stage==Stage.paused) && _allowStandby;
+    _waits?.close();
+    _waits=null;
     final sub = _errors, old = _active;
     final windows=_viewers[store];
     final wasWindow=windows?.windows.remove(this)??false;
@@ -1085,6 +1099,7 @@ final class WatchSession {
       _pausedFailure ??= error;
       return;
     }
+    if (error.playbackCode==PlaybackCode.bufferingStall && _recoverLiveWait(timedOut:true)) return;
     _fail(_epoch,error);
   }
 
@@ -1150,14 +1165,15 @@ final class WatchSession {
       // Keep the selected audio track or indexed video clock on a bounded
       // reconnect. A raw playlist cannot recover a verified missing origin:
       // after a timestamp reset it may seek to an entirely different period.
-      if (_playlist!=null && !_original && !_retriedRelay &&
-          (activeLine.hlsPair!=null || skippedOrigin)) {
+      final remux=relay is RemuxedFlv;
+      if (relay!=null && !_original && !_retriedRelay &&
+          (activeLine.hlsPair!=null || skippedOrigin || remux && since!=null)) {
         _retriedRelay=true;
-        recovery=skippedOrigin?'正在重新连接':'正在重新连接原音轨';
+        recovery=skippedOrigin || remux?'正在重新连接':'正在重新连接原音轨';
         unawaited(_play(selected));
         return;
       }
-      if (_playlist != null && !_original && !skippedOrigin && !activeLine.fragmentsOnly &&
+      if (relay != null && !remux && !_original && !skippedOrigin && !activeLine.fragmentsOnly &&
           (activeLine.hlsPair==null || kind!=Problem.transport || _renewedLines)) {
         _original = true;
         recovery = '正在切回平台原线路';
@@ -1290,7 +1306,18 @@ final class WatchSession {
             site,prior.room,previous,preferredCodec,before:prior,recovering:true);
         dedicated=data;
         if (!_owns(turn)) return;
-        final hit = FreshLine.match(prior.room, previous, data, clock(),
+        // A CDN which never opened should not outrank the one that
+        // rendered. Only rank fresh addresses in this same timed FLV
+        // response. Do not carry a preference into another user choice.
+        final shown=_lastRenderedLine?.target;
+        final preferred=shown!=null && !identical(shown,previous) &&
+            prior.routes.isEmpty && shown.validity?.mayDisconnect==true &&
+            shown.isFlvStream && previous.isFlvStream &&
+            shown.routeId?.isNotEmpty==true && shown.sameTier(previous) &&
+            shown.audioIdentity==previous.audioIdentity &&
+            _attempted.any((index)=>identical(prior.lines[index],shown))
+            ? shown : previous;
+        final hit = FreshLine.match(prior.room, preferred, data, clock(),
             before:prior,exact:false,failed:attempted,recovering:true);
         if (hit == null) throw problem;
         fresh = hit.media;
@@ -1369,7 +1396,7 @@ final class WatchSession {
     }
   }
 
-  int? _alternative(List<Line> lines,{bool keepTier=false}) {
+  int? _alternative(List<Line> lines,{bool keepTier=false,bool Function(Line)? eligible}) {
     if (_attempted.length >= 3) return null;
     final current = lines[selected];
     final failed = {for (final i in _attempted) lines[i].deliveryKey};
@@ -1377,6 +1404,7 @@ final class WatchSession {
     final candidates = [
       for (int i = 0; i < lines.length; i++)
         if (!_attempted.contains(i) && !failed.contains(lines[i].deliveryKey) &&
+            (eligible==null || eligible(lines[i])) &&
             (!keepTier || current.sameTier(lines[i]) && current.audioIdentity==lines[i].audioIdentity &&
                 lines[i].lease==null && lines[i].carousel==null) &&
             (current.audioIdentity==null || current.audioIdentity==lines[i].audioIdentity) &&
@@ -1583,6 +1611,7 @@ final class WatchSession {
     recovery = null;
     _replayReturnLevel=restoreLevel;
     _attempted.clear();
+    _lastRenderedLine=null;
     _retriedRelay=false;
     _retriedAudioOutput=false;
     _interruptedAudio=null;
@@ -1822,6 +1851,7 @@ final class WatchSession {
       _filePaused=false;
       if (!holdAfterSwitch) _beginObservation(result.room);
       recovery = null;
+      if (_trial?.automatic==true) _trial=null;
       _trial?.opening=null;
       _set(holdAfterSwitch?Stage.paused:Stage.playing);
       if (!_owns(token)) return;
