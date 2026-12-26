@@ -59,6 +59,7 @@ mixin _SystemJournal implements LocalDiagnostics {
   }
 
   static const _reportMark='|v1|';
+  static const _detailMark='|d|';
 
   void _insertLog(int stamp,String key,int? code) {
     _db.execute('INSERT INTO runtime_log(at,event,status) VALUES(?,?,?)',[stamp,key,code]);
@@ -67,8 +68,16 @@ mixin _SystemJournal implements LocalDiagnostics {
         [DateTime.now().subtract(const Duration(days:7)).millisecondsSinceEpoch]);
   }
 
-  @override
-  void report(SystemEvent event,{int? status,PlaybackReport? playback}) {
+  /// A chat note is a few fixed tokens (`chatno=703 port=8000`). Anything
+  /// outside that alphabet, or longer, is dropped rather than stored.
+  static String? _detail(String? raw) {
+    if (raw==null) return null;
+    final text=raw.trim();
+    if (text.isEmpty || text.length>120) return null;
+    return RegExp(r'^[A-Za-z0-9 ._:/-]+$').hasMatch(text)?text:null;
+  }
+
+  void report(SystemEvent event,{int? status,PlaybackReport? playback,String? detail}) {
     try {
       if (preference('enableLocalLog')!=true ||
           event.level.index<ReportLevel.read(preference('logLevel')).index) return;
@@ -77,9 +86,12 @@ mixin _SystemJournal implements LocalDiagnostics {
       // and dropping them left the warning row with no number to chase.
       final code=status!=null && status>=100 && status<=9999?status:null;
       // Every event that carries a report keeps it, not only the terminal one:
-      // a decoder warning is exactly where the detail is needed.
-      final key=playback!=null
-          ?event.name+_reportMark+playback.encoded:event.name;
+      // a decoder warning is exactly where the detail is needed. A chat note
+      // rides after it as `name|v1|<report>|d|<note>`, or alone as
+      // `name|d|<note>` when there is no report.
+      final note=_detail(detail);
+      final tail=playback!=null?_reportMark+playback.encoded:'';
+      final key=note==null?event.name+tail:event.name+tail+_detailMark+note;
       _write(()=>_insertLog(now,key,code));
     } catch (_) {
       // A busy disk must not turn logging into a playback error.
@@ -97,14 +109,18 @@ mixin _SystemJournal implements LocalDiagnostics {
       // Every event may carry a report now, so split on the marker instead of
       // testing one hard-coded event name: rows written as `decoder|v1|...` were
       // read back as unknown events and dropped, which made the warning vanish.
-      final mark=raw.indexOf(_reportMark);
-      final name=mark<0?raw:raw.substring(0,mark);
+      // A trailing `|d|<note>` from a chat self-check is cut off first.
+      final noteAt=raw.indexOf(_detailMark);
+      final head=noteAt<0?raw:raw.substring(0,noteAt);
+      final mark=head.indexOf(_reportMark);
+      final name=mark<0?head:head.substring(0,mark);
       final event=SystemEvent.values.where((e)=>e.name==name).firstOrNull;
       if (event==null) continue;
-      final playback=mark<0?null:PlaybackReport.decode(raw.substring(mark+_reportMark.length));
+      final playback=mark<0?null:PlaybackReport.decode(head.substring(mark+_reportMark.length));
+      final note=noteAt<0?null:_detail(raw.substring(noteAt+_detailMark.length));
       final status=row['status'];
       list.add((at:DateTime.fromMillisecondsSinceEpoch(row['at'] as int),event:event,
-          status:status is int && status>=100 && status<=9999?status:null,playback:playback));
+          status:status is int && status>=100 && status<=9999?status:null,playback:playback,detail:note));
     }
     return list;
   }

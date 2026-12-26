@@ -343,9 +343,22 @@ class SoopChat extends _ProgrammeChat {
           throw const Failure(Problem.unavailable,'场次未开通公开聊天');
         }
         ensureSubscribed();
+        final host = _endpoint(channel);
+        // Self-check: the parameters the join packet will use. A room that
+        // subscribes but stays silent is then distinguishable from a wrong
+        // chat number or port.
+        if (dialer is ChatDiagnostics) {
+          try {
+            (dialer as ChatDiagnostics).noteChat(SystemEvent.chatSession,
+                'chatno='+room+' port='+port.toString()+' host='+host);
+          } catch (_) {
+            // Diagnostics never delay a room.
+          }
+        }
         return dialer.negotiated(
-          Uri(scheme:'wss',host:_endpoint(channel),port:port+1,pathSegments:['Websocket',id.value]),
+          Uri(scheme:'wss',host:host,port:port+1,pathSegments:['Websocket',id.value]),
           protocols:const ['chat'],headers:site.headers,
+        );
         );
       },
       start:(wire) => wire.sendText('\x1b\t000100000600\f\f\f16\f'),

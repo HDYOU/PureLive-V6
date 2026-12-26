@@ -2706,6 +2706,13 @@ abstract interface class ProtocolSockets implements Sockets {
   Future<Duplex> negotiated(Uri url, {required List<String> protocols, Map<String,String> headers});
 }
 
+/// A chat link that can write its own fixed steps into the local journal, so a
+/// room with no messages can be told from a link that never opened. Sites that
+/// do not implement it simply log nothing extra.
+abstract interface class ChatDiagnostics {
+  void noteChat(SystemEvent event, String detail);
+}
+
 abstract interface class Sockets {
   Future<Duplex> dial(Uri url, {Map<String, String> headers});
   List<int> inflate(List<int> compressed, {required int maxBytes});

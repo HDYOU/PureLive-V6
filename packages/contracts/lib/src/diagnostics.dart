@@ -69,7 +69,13 @@ enum SystemEvent {
   replaySeekDrift('replay-seek · 仍沿旧时间轴播放',ReportLevel.debug),
   replaySeekPaused('replay-seek · 暂停时落点未改变',ReportLevel.debug),
   replaySeekExpired('replay-seek · 等待实际落点超时',ReportLevel.debug),
-  replaySeekRejected('replay-seek · 播放器定位命令失败',ReportLevel.debug);
+  replaySeekRejected('replay-seek · 播放器定位命令失败',ReportLevel.debug),
+  // Link self-check for the chat socket: session parameters, the upgrade it
+  // answered, and when the first frame arrived. Only these fixed steps, and
+  // only numbers, hosts and paths — never a cookie, token or message body.
+  chatSession('弹幕链路 · 会话参数',ReportLevel.info),
+  chatUpgrade('弹幕链路 · 升级完成',ReportLevel.info),
+  chatFirstFrame('弹幕链路 · 首帧到达',ReportLevel.info);
   const SystemEvent(this.title,this.level);
   final String title;
   final ReportLevel level;
@@ -174,9 +180,9 @@ final class PlaybackReport {
       (detail.isEmpty?'':' detail='+detail);
 }
 
-typedef SystemRow=({DateTime at,SystemEvent event,int? status,PlaybackReport? playback});
+typedef SystemRow=({DateTime at,SystemEvent event,int? status,PlaybackReport? playback,String? detail});
 abstract interface class LocalDiagnostics {
-  void report(SystemEvent event,{int? status,PlaybackReport? playback});
+  void report(SystemEvent event,{int? status,PlaybackReport? playback,String? detail});
   List<SystemRow> entries({required bool session});
   void erase();
   void setEndpoint(RouteScope scope,ProxyEndpoint? value,{required bool enabled});
@@ -184,10 +190,10 @@ abstract interface class LocalDiagnostics {
 }
 
 extension RecordSystemEvent on Library {
-  void recordEvent(SystemEvent event,{int? status,PlaybackReport? playback}) {
+  void recordEvent(SystemEvent event,{int? status,PlaybackReport? playback,String? detail}) {
     final target=this;
     if (target is LocalDiagnostics) {
-      (target as LocalDiagnostics).report(event,status:status,playback:playback);
+      (target as LocalDiagnostics).report(event,status:status,playback:playback,detail:detail);
     }
   }
 }

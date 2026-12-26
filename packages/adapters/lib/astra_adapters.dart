@@ -1819,11 +1819,16 @@ extension ProgrammeStore on RoomStore {
       this._stationProgrammes(scope,channel,aliases);
 }
 
-final class WebSockets with _GuestMessaging implements Sockets, ProtocolSockets {
+final class WebSockets with _GuestMessaging implements Sockets, ProtocolSockets, ChatDiagnostics {
   WebSockets({this.settings,this.plainUserAgent=false});
   final bool plainUserAgent;
   @override
   final Library? settings;
+  // Fixed labels only: a chat number, a port and a host name. Never a cookie.
+  @override
+  void noteChat(SystemEvent event,String detail) {
+    settings?.recordEvent(event,detail:detail);
+  }
   @override
   Future<Duplex> dial(Uri url, {Map<String, String> headers = const {}}) =>
       negotiated(url, protocols: const [],headers:headers);
@@ -1849,7 +1854,17 @@ final class WebSockets with _GuestMessaging implements Sockets, ProtocolSockets 
       });
       acquired=socket;
       settings?.recordEvent(SystemEvent.chat);
-      return _Connection(socket,url==Uri.parse('wss://irc-ws.chat.twitch.tv/'));
+      // Link self-check: which edge answered, and when its first frame came.
+      // A room that stays silent looks exactly like a link that never opened
+      // unless both steps are recorded.
+      final journal=settings;
+      final opened=DateTime.now();
+      final label=url.host+':'+url.port.toString()+url.path;
+      journal?.recordEvent(SystemEvent.chatUpgrade,detail:label);
+      return _Connection(socket,url==Uri.parse('wss://irc-ws.chat.twitch.tv/'),onFirstFrame:() {
+        journal?.recordEvent(SystemEvent.chatFirstFrame,
+            detail:label+' '+(DateTime.now().difference(opened).inMilliseconds/1000).toStringAsFixed(1)+'s');
+      });
     } catch (_) {
       if (acquired!=null) acquired.close().ignore();
       settings?.recordEvent(SystemEvent.chatError);
@@ -1885,9 +1900,11 @@ class _Connection implements MessageDuplex {
   @override
   void sendText(String text) => _socket.add(text);
 
-  _Connection(this._socket,this.twitchIrc) {
+  _Connection(this._socket,this.twitchIrc,{this.onFirstFrame}) {
     _socket.pingInterval=const Duration(seconds:35);
   }
+  final void Function()? onFirstFrame;
+  bool _answered=false;
   Future<void>? _closing;
   final bool twitchIrc;
   final WebSocket _socket;
@@ -1905,6 +1922,10 @@ class _Connection implements MessageDuplex {
       onListen: () {
         input = _socket.cast<Object>().listen(
           (event) {
+            if (!_answered) {
+              _answered=true;
+              try { onFirstFrame?.call(); } catch (_) {}
+            }
             if (output.hasListener) output.add(event);
           },
           onError: (Object error, StackTrace stack) {
