@@ -340,6 +340,15 @@ class SoopChat extends _ProgrammeChat {
       .join('-');
   static Map<String,String> _handshake(Map<String,String> headers) => {
     for (final entry in headers.entries) _headerName(entry.key): entry.value,
+    // 3.x's API headers, as the platform's own client sends them. The chat
+    // edge answers that shape only; its Origin is the Korean play host the
+    // web player uses, not the `.com` page the API requests carry.
+    'Accept': '*/*',
+    'Origin': 'https://play.sooplive.co.kr',
+    'Referer': 'https://www.sooplive.com/',
+    'Sec-Fetch-Dest': 'empty',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'same-site',
   };
 
   @override
