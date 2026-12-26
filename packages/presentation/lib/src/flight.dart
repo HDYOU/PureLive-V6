@@ -1115,7 +1115,7 @@ class _FlightModel extends ChangeNotifier {
   final _rowEnds=List<double>.filled(_maxRows,double.negativeInfinity);
   void beginPositions(int rows)=>_rowEnds.fillRange(0,rows,double.negativeInfinity);
 
-  Offset origin(Flight<_PaintedMessage> item,double first,{bool painting=false}) {
+  Offset origin(Flight<_PaintedMessage> item,double first,{bool painting=false,double? step}) {
     final lane=item.lane;
     final raw=item.x(size.width,lanes.clockOf(item));
     final x=math.max(raw,_rowEnds[lane]+lanes.gap);
@@ -1124,7 +1124,7 @@ class _FlightModel extends ChangeNotifier {
     final extent=math.max(item.width,painter.width);
     _rowEnds[lane]=x+extent;
     final left=reverse?size.width-x-extent:x;
-    final pitch=height;
+    final pitch=step??height;
     return Offset(left+(extent-painter.width)/2,first+lane*pitch+(pitch-painter.height)/2);
   }
 
@@ -1138,13 +1138,13 @@ class _FlightModel extends ChangeNotifier {
         return entry.event;
       }
     }
-    final rows=capacity,first=firstRow;
+    final rows=capacity,first=firstRow,step=height;
     beginPositions(rows);
     for (final message in lanes.visible) {
       if (message.lane>=rows) continue;
-      final rect = origin(message,first) & message.value.painter.size;
-      final top=first+message.lane*height;
-      if (point.dy>=top && point.dy<top+height && rect.inflate(2).contains(point)) {
+      final rect = origin(message,first,step:step) & message.value.painter.size;
+      final top=first+message.lane*step;
+      if (point.dy>=top && point.dy<top+step && rect.inflate(2).contains(point)) {
         if (hold) lanes.press(message);
         return message.value.event;
       }
@@ -1230,6 +1230,10 @@ class _PaintFlights extends CustomPainter {
   void paint(Canvas canvas,Size size) {
     model.size = size;
     if (!model.sized) return;
+    final lanes=model.lanes;
+    // Nothing to draw: an ancestor repaint can arrive while the ticker is
+    // parked. Skip the clip setup and the pinned walk in that case.
+    if (lanes.visible.isEmpty && model._fixed.isEmpty) return;
     canvas.save();
     canvas.clipRect(Offset.zero & size,doAntiAlias:false);
     // A list can grow while items are already moving. Preserve all clocks
@@ -1240,16 +1244,19 @@ class _PaintFlights extends CustomPainter {
     // An ancestor can resize or repaint between two animation ticks. Respect
     // the current pinned bands even before the next placement pass.
     final rows=model.capacity,first=model.firstRow;
+    // The band pitch is invariant for the whole walk. Resolve it once instead
+    // of once per flight, which is O(rows) while the peak is being rebuilt.
+    final step=model.height;
     model.beginPositions(rows);
     if (FrameDiagnostics.enabled) {
       final trace=model._trace;
       trace._paints++;
       trace._fixed=math.max(trace._fixed,model._fixed.length);
-      trace._visible=math.max(trace._visible,model.lanes.visible.length);
+      trace._visible=math.max(trace._visible,lanes.visible.length);
     }
-    for (final item in model.lanes.visible) {
+    for (final item in lanes.visible) {
       if (item.lane>=rows) continue;
-      final at=model.origin(item,first,painting:true);
+      final at=model.origin(item,first,painting:true,step:step);
       final painter=item.value.painter;
       final pad=_flightBleed(painter.inkPad);
       if (at.dx-pad>=size.width || at.dx+painter.width+pad<=0) continue;
@@ -1259,8 +1266,10 @@ class _PaintFlights extends CustomPainter {
       } else {
         // Decoded pictures and their fallback text share the same immutable
         // reservation. Switching the image cannot expand the paint bounds.
+        // One rect instead of `&` followed by `inflate`, which built two.
+        final box=painter.size,right=at.dx+box.width+pad,bottom=at.dy+box.height+pad;
         canvas.save();
-        canvas.clipRect((at & painter.size).inflate(pad),doAntiAlias:false);
+        canvas.clipRect(Rect.fromLTRB(at.dx-pad,at.dy-pad,right,bottom),doAntiAlias:false);
         painter.paint(canvas,at,age);
         canvas.restore();
       }
