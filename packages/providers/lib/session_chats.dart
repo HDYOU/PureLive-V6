@@ -342,8 +342,12 @@ class SoopChat extends _ProgrammeChat {
     for (final entry in headers.entries) _headerName(entry.key): entry.value,
     // 3.x's API headers, as the platform's own client sends them. The chat
     // edge answers that shape only; its Origin is the Korean play host the
-    // web player uses, not the `.com` page the API requests carry.
+    // web player uses, not the `.com` page the API requests carry. The data
+    // headers and the language tag are the ones that client writes, fixed:
+    // the chat edge never needed the interface language.
     'Accept': '*/*',
+    'Accept-Encoding': 'gzip',
+    'Accept-Language': 'zh-CN,zh;q=0.9',
     'Origin': 'https://play.sooplive.co.kr',
     'Referer': 'https://www.sooplive.com/',
     'Sec-Fetch-Dest': 'empty',

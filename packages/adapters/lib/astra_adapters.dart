@@ -1852,6 +1852,10 @@ final class WebSockets with _GuestMessaging implements Sockets, ProtocolSockets,
         url.toString(),customClient:client,
         protocols:protocols.isEmpty ? null : protocols,
         headers:plain,
+        // SOOP's chat edge negotiates permessage-deflate; ask for it exactly as
+        // the platform's own client does (`Sec-WebSocket-Extensions`) instead
+        // of leaving the upgrade without the extension it expects.
+        compression:CompressionOptions.compressionDefault,
       );
       final socket=await dial.timeout(const Duration(seconds:10),onTimeout:() {
         // The upgrade may detach just as the HTTP client is closed.
