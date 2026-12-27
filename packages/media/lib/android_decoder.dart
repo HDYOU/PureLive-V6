@@ -1,10 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:astra_contracts/astra_contracts.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
-import 'package:flutter/foundation.dart' show Factory;
+import 'package:flutter/foundation.dart' show Factory, listEquals;
 import 'package:flutter/widgets.dart';
 
 part 'android_subtitles.dart';
@@ -109,6 +110,9 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
   }
 
   final _direct = ValueNotifier<int?>(null);
+  // Android 10+ can host the video on a window layer below Flutter, so the
+  // picture never enters Flutter's raster path and needs no platform view.
+  final _layer = ValueNotifier<bool>(false);
   bool _preferSurface = false;
   @override
   void preferSurface(bool enabled) {
@@ -344,6 +348,7 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
     _sessions[id] = this;
     if (_cells!=cells) _resizeCache(id);
     if (direct) {
+      _layer.value = await _port.invokeMethod<bool>('layer') == true;
       _direct.value=id;
       if (!_preferSurface) await useTexture();
       if (_closed) return;
@@ -438,8 +443,28 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
     key:ObjectKey(this),
     valueListenable:_direct,
     builder:(_,id,_) => id == null || _closed ? _textureWidget(fit) :
-        _DirectDisplay(key:ValueKey(id),id:id,decoder:this,fit:fit),
+        _layer.value
+            ? ValueListenableBuilder<Size>(
+                valueListenable:_size,
+                builder:(_,size,_) => _WindowLayer(
+                    key:ValueKey('layer$id'),id:id,decoder:this,fit:fit,size:size))
+            : _DirectDisplay(key:ValueKey(id),id:id,decoder:this,fit:fit),
   );
+
+  Future<bool> _showLayer(List<int> rect) async =>
+      await _port.invokeMethod<bool>('layerShow', {'id':_texture,'rect':rect}) == true;
+
+  Future<void> _placeLayer(List<int> rect) async {
+    final id=_texture;
+    if (id==null) return;
+    await _port.invokeMethod<void>('layerPlace', {'id':id,'rect':rect});
+  }
+
+  Future<void> _hideLayer() async {
+    final id=_texture;
+    if (id==null) return;
+    await _port.invokeMethod<void>('layerHide', {'id':id});
+  }
 
   Widget _textureWidget(BoxFit fit) => ValueListenableBuilder(
     valueListenable: _size,
@@ -512,6 +537,86 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
       'id':id,'width':wide,'height':tall,
     }).catchError((Object _) {}));
   }
+}
+
+/// The picture lives on a window layer below Flutter; this widget only reports
+/// where that layer goes. Nothing is painted here, so the pixels underneath
+/// (the SurfaceView) show through without a platform view in the tree.
+class _WindowLayer extends StatefulWidget {
+  const _WindowLayer({required super.key,required this.id,required this.decoder,
+      required this.fit,required this.size});
+  final int id;
+  final AndroidDecoder decoder;
+  final BoxFit fit;
+  final Size size;
+  @override
+  State<_WindowLayer> createState() => _WindowLayerState();
+}
+
+class _WindowLayerState extends State<_WindowLayer> {
+  List<int>? _sent;
+  bool _shown = false;
+  bool _alive = true;
+
+  @override
+  void dispose() {
+    _alive = false;
+    unawaited(widget.decoder._hideLayer());
+    super.dispose();
+  }
+
+  /// Fitted, centred rect inside the layout box, in physical pixels. The
+  /// window layer has no access to Flutter's transforms, so the box is
+  /// resolved to window coordinates here.
+  List<int>? _rect(Size box, Offset origin, double ratio) {
+    final video = widget.size;
+    if (box.width <= 0 || box.height <= 0) return null;
+    var dw = box.width;
+    var dh = box.height;
+    if (!video.isEmpty && video.width > 0 && video.height > 0) {
+      final a = video.width / video.height;
+      final fitWidth = box.height * a;
+      final targetHeight = switch (widget.fit) {
+        BoxFit.cover => math.max(fitWidth, box.height),
+        BoxFit.fill => box.height,
+        _ => math.min(fitWidth, box.height),
+      };
+      dw = widget.fit == BoxFit.fill ? box.width : targetHeight * a;
+      dh = targetHeight;
+    }
+    if (dw <= 0 || dh <= 0) return null;
+    final left = origin.dx + (box.width - dw) / 2;
+    final top = origin.dy + (box.height - dh) / 2;
+    return <int>[
+      (left * ratio).round(), (top * ratio).round(),
+      (dw * ratio).round(), (dh * ratio).round(),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (ctx, constraints) {
+    final box = constraints.biggest;
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_alive || !mounted) return;
+      final object = ctx.findRenderObject();
+      if (object is! RenderBox || !object.hasSize) return;
+      final rect = _rect(box, object.localToGlobal(Offset.zero), ratio);
+      if (rect == null) return;
+      final sent = _sent;
+      if (sent != null && listEquals(sent, rect)) return;
+      _sent = rect;
+      if (!_shown) {
+        _shown = true;
+        unawaited(widget.decoder._showLayer(rect).then((ok) {
+          if (!ok && _alive) unawaited(widget.decoder.useTexture());
+        }));
+      } else {
+        unawaited(widget.decoder._placeLayer(rect));
+      }
+    });
+    return const SizedBox.expand();
+  });
 }
 
 /// Force hybrid composition so a real SurfaceView reaches the compositor.

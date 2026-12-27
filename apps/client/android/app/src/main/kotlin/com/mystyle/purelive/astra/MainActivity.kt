@@ -14,6 +14,7 @@ import java.io.File
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterActivityLaunchConfigs
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
@@ -699,6 +700,12 @@ class MainActivity : FlutterActivity() {
     override fun shouldDestroyEngineWithHost(): Boolean =
         duplicateLauncher || super.shouldDestroyEngineWithHost()
 
+    // The window layer sits below Flutter. One translucent pixel in the frame
+    // is what lets the picture reach the screen, so the window itself and the
+    // Flutter surface must not be opaque.
+    override fun getBackgroundMode(): FlutterActivityLaunchConfigs.BackgroundMode =
+        FlutterActivityLaunchConfigs.BackgroundMode.transparent
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         duplicateLauncher = savedInstanceState == null && intent.action == Intent.ACTION_MAIN &&
             intent.hasCategory(Intent.CATEGORY_LAUNCHER) && !isTaskRoot &&
@@ -708,6 +715,8 @@ class MainActivity : FlutterActivity() {
                     info != null && info.taskId == taskId && info.baseActivity == componentName
                 }
             }.getOrDefault(false)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(
+            android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         if (duplicateLauncher) {
             finish()
@@ -888,7 +897,7 @@ class MainActivity : FlutterActivity() {
             "astra/account", AccountBrowserFactory(engine.dartExecutor.binaryMessenger)
         )
         controls = DeviceControls(this,engine.dartExecutor.binaryMessenger)
-        videos = VideoSessions(applicationContext, engine, televisionDevice)
+        videos = VideoSessions(applicationContext, engine, televisionDevice, this)
         movies = ScreenMoviePrompt(this,engine.dartExecutor.binaryMessenger)
         mirrorRecorder = MirrorRecorder(applicationContext, engine)
         mirrorIndicator=MirrorIndicator.bind(applicationContext,engine.dartExecutor.binaryMessenger)
