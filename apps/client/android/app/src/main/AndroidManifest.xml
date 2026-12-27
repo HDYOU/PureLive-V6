@@ -125,6 +125,13 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Hybrid Composition++：平台视图（直播 SurfaceView、内嵌网页）改由
+             SurfaceControl 与 Flutter 图层一起合成，省掉离屏缓冲和光栅线程借用。
+             需要 Android 14（API 34）且 Impeller 跑在 Vulkan 上，缺任一条引擎会
+             自行退回原来的合成方式，低版本设备不受影响。 -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableHcpp"
+            android:value="true" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
