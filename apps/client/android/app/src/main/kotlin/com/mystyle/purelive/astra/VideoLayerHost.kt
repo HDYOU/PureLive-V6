@@ -60,7 +60,7 @@ internal class VideoLayerHost(context: Context) {
             watched = true
             view.holder.addCallback(watcher)
         }
-        root.addView(view, ViewGroup.LayoutParams(bounds.width(), bounds.height()))
+        root.addView(view, 0, ViewGroup.LayoutParams(bounds.width(), bounds.height()))
         view.x = bounds.left.toFloat()
         view.y = bounds.top.toFloat()
         order()
@@ -109,22 +109,22 @@ internal class VideoLayerHost(context: Context) {
     }
 
     /**
-     * Below the Flutter surface, above whatever is behind the activity. The
-     * layer is relative to Flutter's own layer rather than to the window, so
-     * the order survives window re-creation and PiP transitions.
+     * Push the layer below the Flutter surface. Both live at the same depth in
+     * the window, where the Flutter surface sits at z 0, so a negative z is
+     * enough and needs no setup on their side. Ordering stays best effort: the
+     * picture is still watchable if the transaction is rejected, it would just
+     * cover the Flutter UI instead of sitting underneath it.
      */
     private fun order() {
         if (!supported) return
         val mine = view.surfaceControl ?: return
-        val theirs = flutterSurface()?.surfaceControl ?: return
         try {
             val transaction = SurfaceControl.Transaction()
-            transaction.setRelativeLayer(mine, theirs, -1)
+            transaction.setLayer(mine, -1)
             transaction.setVisibility(mine, true)
             transaction.apply()
         } catch (_: RuntimeException) {
-            // Ordering is best effort; the default stacking still shows the
-            // picture, just possibly above the Flutter UI.
+            // Keep the default stacking rather than losing the picture.
         }
     }
 
