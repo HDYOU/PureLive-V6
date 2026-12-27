@@ -43,11 +43,11 @@ private const val MAX_TEXTURE_EDGE = 4096
 internal class VideoSessions(
     private val context: Context,
     private val engine: FlutterEngine,
-    // The window layer needs the activity window; applicationContext has none.
-    private val activity: android.app.Activity? = null,
     // Match the host's confirmed device type across wake-ups. A user-selected
     // TV layout alone must not enable TV output or its frame watchdog.
-    private val television: Boolean
+    private val television: Boolean,
+    // The window layer needs the activity window; applicationContext has none.
+    private val activity: android.app.Activity? = null
 ) {
     private val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "astra/media")
     private val recordingPcm = RecordingPcm(engine.dartExecutor.binaryMessenger)
