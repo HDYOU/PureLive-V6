@@ -36,6 +36,8 @@ import io.flutter.view.TextureRegistry
 internal class VideoSessions(
     private val context: Context,
     private val engine: FlutterEngine,
+    // The window layer needs the activity window; applicationContext has none.
+    private val activity: android.app.Activity? = null,
     // Match the host's confirmed device type across wake-ups. A user-selected
     // TV layout alone must not enable TV output or its frame watchdog.
     private val television: Boolean
@@ -43,6 +45,8 @@ internal class VideoSessions(
     private val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "astra/media")
     private val recordingPcm = RecordingPcm(engine.dartExecutor.binaryMessenger)
     private val sessions = mutableMapOf<Long, Output>()
+    // The video plane as a window layer. Flutter keeps painting the UI on top.
+    private val layer = VideoLayerHost(activity ?: context)
     private val wallAudio = WallAudioFocus(context)
     private val otherStreams = StreamPlaybackHost(context, engine, wallAudio)
     // Share connections but keep request headers scoped to a single output.
@@ -81,6 +85,10 @@ internal class VideoSessions(
             if (call.method == "discardStandby") {
                 discardStandby()
                 result.success(null)
+                return
+            }
+            if (call.method == "layer") {
+                result.success(layer.supported)
                 return
             }
             if (call.method == "create") {
@@ -124,6 +132,32 @@ internal class VideoSessions(
                 return
             }
             when (call.method) {
+                "layerShow" -> {
+                    val rect = call.argument<List<Number>>("rect")
+                    val id0 = id
+                    if (rect == null || rect.size != 4 || !layer.attach()) {
+                        result.success(false)
+                    } else {
+                        layer.place(rect[0].toInt(),rect[1].toInt(),rect[2].toInt(),rect[3].toInt())
+                        layer.show()
+                        result.success(id0 != null && target.attachLayer(layer.view))
+                    }
+                    return
+                }
+                "layerPlace" -> {
+                    val rect = call.argument<List<Number>>("rect")
+                    if (rect != null && rect.size == 4) {
+                        layer.place(rect[0].toInt(),rect[1].toInt(),rect[2].toInt(),rect[3].toInt())
+                    }
+                    result.success(null)
+                    return
+                }
+                "layerHide" -> {
+                    target.detachLayer()
+                    layer.hide()
+                    result.success(null)
+                    return
+                }
                 "open" -> target.open(call)
                 "subtitleSnapshot" -> {
                     result.success(target.subtitleSnapshot())
@@ -212,7 +246,10 @@ internal class VideoSessions(
                     result.success(target.setVolume(level, call.argument<Number>("trim")?.toInt() ?: 0))
                     return
                 }
-                "close" -> sessions.remove(id)?.close(call.argument<Boolean>("standby")==true)
+                "close" -> {
+                    sessions.remove(id)?.close(call.argument<Boolean>("standby")==true)
+                    layer.hide()
+                }
                 else -> { result.notImplemented(); return }
             }
             result.success(null)
@@ -635,6 +672,7 @@ internal class VideoSessions(
         private var aspect = 0.0
         private var fitMode = "contain"
         private var plane: TvVideoPlane? = null
+        private var layerView: android.view.SurfaceView? = null
         private val attachedPlanes = linkedSetOf<TvVideoPlane>()
         private var planeAvailable = false
         private var textureTarget: android.view.Surface? = null
@@ -674,9 +712,11 @@ internal class VideoSessions(
             if (reason == Player.DISCONTINUITY_REASON_SEEK) updateStallDeadline(restart = true)
         }
 
+        private fun surfaceView(): android.view.SurfaceView? = layerView ?: plane?.surface
+
         private fun currentSurface(): android.view.Surface? = when {
             borrowed != null -> null
-            direct -> if (planeAvailable) plane?.surface?.holder?.surface else null
+            direct -> if (planeAvailable) surfaceView()?.holder?.surface else null
             hasTexture -> textureTarget
             else -> null
         }
@@ -780,14 +820,14 @@ internal class VideoSessions(
 
         private val surfaceChanges = object : android.view.SurfaceHolder.Callback {
             override fun surfaceCreated(holder: android.view.SurfaceHolder) {
-                if (plane?.surface?.holder !== holder) return
+                if (surfaceView()?.holder !== holder) return
                 outputSince = android.os.SystemClock.elapsedRealtime()
                 planeAvailable = true
                 armSurfaceTimeout()
             }
             override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
             override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
-                if (plane?.surface?.holder !== holder) return
+                if (surfaceView()?.holder !== holder) return
                 planeAvailable = false
                 invalidateOutput()
             }
@@ -801,6 +841,39 @@ internal class VideoSessions(
                 old.surface.holder.removeCallback(surfaceChanges)
             } finally {
                 player.clearVideoSurfaceView(old.surface)
+            }
+        }
+
+        // The window layer owns its own SurfaceControl, so Flutter never has to
+        // composite the picture. Binding is the same as a plane: one surface is
+        // attached to the player and the frame watchdog keeps its timeout.
+        fun attachLayer(next: android.view.SurfaceView): Boolean {
+            if (ended || failed || !direct) return false
+            layerView = next
+            return try {
+                invalidateOutput()
+                detachPlane()
+                next.holder.addCallback(surfaceChanges)
+                planeAvailable = next.holder.surface?.isValid == true
+                player.setVideoSurfaceView(next)
+                armSurfaceTimeout()
+                true
+            } catch (_: RuntimeException) {
+                layerView = null
+                useTexture()
+                false
+            }
+        }
+
+        fun detachLayer() {
+            val old = layerView ?: return
+            layerView = null
+            if (plane != null) return
+            planeAvailable = false
+            try {
+                old.holder.removeCallback(surfaceChanges)
+            } finally {
+                player.clearVideoSurfaceView(old)
             }
         }
 
@@ -995,6 +1068,7 @@ internal class VideoSessions(
             invalidateOutput(fallback = true)
             try {
                 detachPlane()
+                detachLayer()
                 bindTexture()
             } catch (_: RuntimeException) {
                 emit("failure", PlaybackException.ERROR_CODE_DECODING_FAILED,"videoOutput")
@@ -1383,6 +1457,7 @@ internal class VideoSessions(
 
     fun dispose() {
         windowVisible = false
+        layer.detach()
         runCatching { otherStreams.close() }
         wallAudio.close()
         channel.setMethodCallHandler(null)
