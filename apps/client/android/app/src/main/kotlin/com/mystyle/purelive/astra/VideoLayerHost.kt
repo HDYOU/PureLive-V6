@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
 import android.view.SurfaceControl
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
@@ -33,6 +34,17 @@ internal class VideoLayerHost(context: Context) {
 
     private var bounds = Rect(0, 0, 1, 1)
 
+    // Ordering needs both SurfaceControls to exist; the surface may arrive after
+    // the view is added, and Flutter may recreate its own surface on an engine
+    // restart. Re-assert the order whenever ours is (re)created.
+    private val watcher = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) = order()
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = order()
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+    }
+
     val supported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
     /** Adds the surface to the activity window, below the Flutter surface. */
@@ -44,6 +56,10 @@ internal class VideoLayerHost(context: Context) {
             return true
         }
         (view.parent as? ViewGroup)?.removeView(view)
+        if (!watched) {
+            watched = true
+            view.holder.addCallback(watcher)
+        }
         root.addView(view, ViewGroup.LayoutParams(bounds.width(), bounds.height()))
         view.x = bounds.left.toFloat()
         view.y = bounds.top.toFloat()
@@ -67,6 +83,7 @@ internal class VideoLayerHost(context: Context) {
         view.layoutParams = params
         view.x = next.left.toFloat()
         view.y = next.top.toFloat()
+        order()
     }
 
     fun show() {
@@ -77,6 +94,8 @@ internal class VideoLayerHost(context: Context) {
     fun hide() {
         if (view.visibility != View.GONE) view.visibility = View.GONE
     }
+
+    private var watched = false
 
     fun detach() {
         (view.parent as? ViewGroup)?.removeView(view)
