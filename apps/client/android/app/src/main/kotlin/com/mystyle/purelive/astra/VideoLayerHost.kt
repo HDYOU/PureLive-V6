@@ -67,9 +67,16 @@ internal class VideoLayerHost(context: Context) {
         return true
     }
 
-    /** Rect in physical pixels of the activity window. */
+    /**
+     * Rect in physical pixels of the Flutter view, which is where Dart sees the
+     * player. Both views live in the same window, so the rect is shifted by the
+     * difference between their screen origins before it becomes a child layout.
+     */
     fun place(left: Int, top: Int, width: Int, height: Int) {
-        val next = Rect(left, top, left + width.coerceAtLeast(1), top + height.coerceAtLeast(1))
+        val origin = offset()
+        val x = left + origin[0]
+        val y = top + origin[1]
+        val next = Rect(x, y, x + width.coerceAtLeast(1), y + height.coerceAtLeast(1))
         if (next == bounds) return
         bounds = next
         val params = view.layoutParams ?: return
@@ -110,11 +117,14 @@ internal class VideoLayerHost(context: Context) {
         if (!supported) return
         val mine = view.surfaceControl ?: return
         val theirs = flutterSurface()?.surfaceControl ?: return
-        runCatching {
-            SurfaceControl.Transaction()
-                .setRelativeLayer(mine, theirs, -1)
-                .setVisibility(mine, true)
-                .apply()
+        try {
+            val transaction = SurfaceControl.Transaction()
+            transaction.setRelativeLayer(mine, theirs, -1)
+            transaction.setVisibility(mine, true)
+            transaction.apply()
+        } catch (_: RuntimeException) {
+            // Ordering is best effort; the default stacking still shows the
+            // picture, just possibly above the Flutter UI.
         }
     }
 
@@ -139,4 +149,16 @@ internal class VideoLayerHost(context: Context) {
     }
 
     private fun contentRoot(): ViewGroup? = activity()?.findViewById(android.R.id.content)
+
+    /** Flutter's origin relative to our parent, in physical pixels. */
+    private fun offset(): IntArray {
+        val root = contentRoot()
+        val flutter = flutterSurface()
+        if (root == null || flutter == null) return IntArray(2)
+        val rootAt = IntArray(2)
+        val flutterAt = IntArray(2)
+        root.getLocationOnScreen(rootAt)
+        flutter.getLocationOnScreen(flutterAt)
+        return intArrayOf(flutterAt[0] - rootAt[0], flutterAt[1] - rootAt[1])
+    }
 }

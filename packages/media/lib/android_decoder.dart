@@ -565,12 +565,12 @@ class _WindowLayerState extends State<_WindowLayer> {
     super.dispose();
   }
 
-  /// Fitted, centred rect inside the layout box, in physical pixels. The
-  /// window layer has no access to Flutter's transforms, so the box is
-  /// resolved to window coordinates here.
-  List<int>? _rect(Size box, Offset origin, double ratio) {
+  /// Fitted, centred picture rect inside the layout box, in logical pixels.
+  /// The window layer cannot see Flutter's transforms, so the box is resolved
+  /// to window coordinates by the caller.
+  Rect? _fitted(Size box) {
+    if (box.width <= 0 || box.height <= 0 || !box.isFinite) return null;
     final video = widget.size;
-    if (box.width <= 0 || box.height <= 0) return null;
     var dw = box.width;
     var dh = box.height;
     if (!video.isEmpty && video.width > 0 && video.height > 0) {
@@ -584,25 +584,29 @@ class _WindowLayerState extends State<_WindowLayer> {
       dw = widget.fit == BoxFit.fill ? box.width : targetHeight * a;
       dh = targetHeight;
     }
-    if (dw <= 0 || dh <= 0) return null;
-    final left = origin.dx + (box.width - dw) / 2;
-    final top = origin.dy + (box.height - dh) / 2;
-    return <int>[
-      (left * ratio).round(), (top * ratio).round(),
-      (dw * ratio).round(), (dh * ratio).round(),
-    ];
+    if (dw <= 0 || dh <= 0 || !dw.isFinite || !dh.isFinite) return null;
+    return Rect.fromLTWH((box.width - dw) / 2, (box.height - dh) / 2, dw, dh);
   }
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (ctx, constraints) {
     final box = constraints.biggest;
+    final fitted = _fitted(box);
+    if (fitted == null || !constraints.hasBoundedWidth || !constraints.hasBoundedHeight) {
+      return const SizedBox.expand();
+    }
     final ratio = MediaQuery.devicePixelRatioOf(context);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_alive || !mounted) return;
       final object = ctx.findRenderObject();
       if (object is! RenderBox || !object.hasSize) return;
-      final rect = _rect(box, object.localToGlobal(Offset.zero), ratio);
-      if (rect == null) return;
+      final origin = object.localToGlobal(Offset.zero);
+      final rect = <int>[
+        ((origin.dx + fitted.left) * ratio).round(),
+        ((origin.dy + fitted.top) * ratio).round(),
+        (fitted.width * ratio).round(),
+        (fitted.height * ratio).round(),
+      ];
       final sent = _sent;
       if (sent != null && listEquals(sent, rect)) return;
       _sent = rect;
@@ -615,8 +619,30 @@ class _WindowLayerState extends State<_WindowLayer> {
         unawaited(widget.decoder._placeLayer(rect));
       }
     });
-    return const SizedBox.expand();
+    // Erase this rect from the frame so the window layer below shows through.
+    // The clear has to happen in the same render pass as the opaque ancestors
+    // (Scaffold background, wall cover), so nothing here may introduce a
+    // RepaintBoundary - that would clear only its own offscreen target.
+    return _ClearRect(rect: fitted);
   });
+}
+
+class _ClearRect extends StatelessWidget {
+  const _ClearRect({required this.rect});
+  final Rect rect;
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(painter: _ClearPainter(rect), size: Size.infinite);
+}
+
+class _ClearPainter extends CustomPainter {
+  const _ClearPainter(this.rect);
+  final Rect rect;
+  @override
+  void paint(Canvas canvas, Size size) =>
+      canvas.drawRect(rect, Paint()..blendMode = BlendMode.clear);
+  @override
+  bool shouldRepaint(_ClearPainter old) => old.rect != rect;
 }
 
 /// Force hybrid composition so a real SurfaceView reaches the compositor.
