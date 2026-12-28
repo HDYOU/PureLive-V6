@@ -121,6 +121,41 @@ class HuyaChat implements LiveChat {
     return command(16, bytes);
   }
 
+  /// 虎牙用 uid 非正的「系统消息 / 系统通知 / 上电视公告」账号下发平台播报，
+  /// 再混进普通 1400 文本弹幕：抽签结果、参与活动、抽中守护、开通守护、
+  /// 上电视中奖、分享拉粉。998 与 482 两个直播间实测：真人弹幕 uid 恒为正，
+  /// 这些广播 uid 恒为 0 或 -1，正文 tag18 活动类型非零，
+  /// 所以身份位就足以判定，不必依赖文案模板。
+  static bool _platform(Map<int, Object> event) {
+    final sender = event[0];
+    if (sender is Map<int, Object>) {
+      final uid = sender[0];
+      if (uid is int && uid <= 0) return true;
+    }
+    final kind = event[18];
+    return kind is Map<int, Object> && kind[0] is int && kind[0] != 0;
+  }
+
+  /// 文案兜底：活动账号换成正数 uid 时仍然能挡住固定话术。
+  static final _promotions = <RegExp>[
+    // 狂鸟、阳光男孩分享了直播间，成功拉粉可获现金、虎粮、积分等奖励，主播也可获得热度加成
+    RegExp(r'分享了?直播间[，,]?.{0,80}(拉粉|虎粮|现金|积分|热度加成)'),
+    // 我抽到了顺利签，必得 ATK A9UltraMax2.0 白色！
+    RegExp(r'^我抽到了.{0,60}(必得|可获|可得|奖品)'),
+    // 恭喜 xxx 抽中/获得 …奖励
+    RegExp(r'^(恭喜|祝贺).{0,40}(抽中|中奖|获得|领取).{0,40}(奖励|奖品|虎粮|积分|守护)'),
+    // xxx在本直播间开通初爱守护，获得1万点粉丝徽章亲密度…
+    RegExp(r'在本直播间开通.{0,8}守护[，,].{0,24}粉丝徽章'),
+  ];
+
+  static bool _promotion(String text) {
+    if (text.isEmpty || text.length > 200) return false;
+    for (final pattern in _promotions) {
+      if (pattern.hasMatch(text)) return true;
+    }
+    return false;
+  }
+
   static Iterable<ChatEvent> parse(List<int> frame, {void Function()? missingPanel}) sync* {
     final fields = _Fields(
       frame is Uint8List ? frame : Uint8List.fromList(frame),
@@ -172,6 +207,7 @@ class HuyaChat implements LiveChat {
       }
       final text = event[3];
       if (text is! String || text.isEmpty) continue;
+      if (_platform(event) || _promotion(text)) continue;
       final from = event[0];
       final color = event[6];
       String badge = '';
