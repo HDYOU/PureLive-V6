@@ -80,13 +80,6 @@ extension _PlaybackControls on _ClientState {
             '单画面黑屏或绿屏时可试用 SurfaceView，失败后回到内嵌纹理'),
           value:out.compatible,
           onChanged:out.hardware || out.compatible ? (v)=>save({'playerCompatMode':v}) : null),
-      if (mobileSurface && out.useSurface)
-        SwitchListTile(secondary:const Icon(Icons.subtitles_outlined),
-          title:const AstraText('弹幕覆盖时改用内嵌纹理'),
-          subtitle:Text(!out.hardware ? '需要启用硬件解码' : mirror ? '镜像时使用内嵌纹理' :
-            '画面上出现滚动或定屏弹幕时切到内嵌纹理，弹幕离开数秒后自动切回 SurfaceView'),
-          value:store.preference('autoTextureWithDanmaku')==true,
-          onChanged:out.hardware ? (v)=>save({'autoTextureWithDanmaku':v}) : null),
       if (out.windows)
         SwitchListTile(secondary:const Icon(Icons.auto_awesome_outlined),title:const Text('RTX 视频超分辨率'),
           subtitle:Text(!out.hardware ? '需要启用硬件解码' : '尝试 D3D11 硬解和 NVIDIA 缩放，需显卡与驱动支持'),
@@ -126,6 +119,13 @@ extension _PlaybackControls on _ClientState {
           const {'vulkan','vulkan-copy'}.contains(store.preference('videoHardwareDecoder')))
         const ListTile(leading:Icon(Icons.info_outline),
             title:AstraText('当前内核未提供 Vulkan，已保留原设置并使用自动选择。')),
+      if (mobileSurface && out.useSurface)
+        SwitchListTile(secondary:const Icon(Icons.subtitles_outlined),
+          title:const AstraText('弹幕覆盖时改用内嵌纹理'),
+          subtitle:Text(!out.hardware ? '需要启用硬件解码' : mirror ? '镜像时使用内嵌纹理' :
+            '画面上出现滚动或定屏弹幕时切到内嵌纹理，弹幕离开数秒后自动切回 SurfaceView'),
+          value:store.preference('autoTextureWithDanmaku')==true,
+          onChanged:out.hardware ? (v)=>save({'autoTextureWithDanmaku':v}) : null),
       ListTile(leading:const Icon(Icons.restore),title:const Text('恢复解码与输出默认设置'),
         onTap:() async {
           final choice = await _systemChoice(ctx,false,'恢复默认设置？',['取消','恢复默认设置'],
@@ -134,6 +134,7 @@ extension _PlaybackControls on _ClientState {
           save({
             'hardware':true,'customPlayerOutput':false,'videoHardwareDecoder':'auto',
             if (mobileSurface) 'playerCompatMode':false,
+            if (mobileSurface) 'autoTextureWithDanmaku':false,
             if (s.television) 'tvNativeSurfaceView':false,
             if (out.windows) 'enableRtxVsr':false,
             if (out.canDetach) 'standaloneMpvWindow':false,
