@@ -47,6 +47,7 @@ final class _PreferredSite extends PreferenceRule {
 // a list of features enabled by the current client.
 const preferenceRules = <String,PreferenceRule>{
   "allowAudioMixing": PreferenceRule("volume", PreferenceKind.flag, false),
+  "androidHcpp": PreferenceRule("player", PreferenceKind.flag, false, portable: false),
   "appProxyHost": PreferenceRule("proxy", PreferenceKind.text, "", portable: false),
   "appProxyPort": PreferenceRule("proxy", PreferenceKind.integer, 7897, low: 1, high: 65535, resetOutside: true, portable:false),
   "asmrSleepMinutes": PreferenceRule("app", PreferenceKind.integer, 60, low: 1, high: 525600),

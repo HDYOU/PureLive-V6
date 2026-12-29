@@ -80,6 +80,8 @@ extension _PlaybackControls on _ClientState {
             '单画面黑屏或绿屏时可试用 SurfaceView，失败后回到内嵌纹理'),
           value:out.compatible,
           onChanged:out.hardware || out.compatible ? (v)=>save({'playerCompatMode':v}) : null),
+      if (out.android)
+        _HcppRow(value:store.preference('androidHcpp')==true,onChanged:(v)=>save({'androidHcpp':v})),
       if (out.windows)
         SwitchListTile(secondary:const Icon(Icons.auto_awesome_outlined),title:const Text('RTX 视频超分辨率'),
           subtitle:Text(!out.hardware ? '需要启用硬件解码' : '尝试 D3D11 硬解和 NVIDIA 缩放，需显卡与驱动支持'),
@@ -135,5 +137,52 @@ extension _PlaybackControls on _ClientState {
           });
         }),
     ];
+  }
+}
+
+/// HCPP is fixed while the engine starts, so this row reports the mode the
+/// process actually runs and offers a real restart instead of pretending the
+/// switch already took effect.
+class _HcppRow extends StatefulWidget {
+  const _HcppRow({required this.value,required this.onChanged});
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  @override
+  State<_HcppRow> createState()=>_HcppRowState();
+}
+
+class _HcppRowState extends State<_HcppRow> {
+  static const _channel=MethodChannel('astra/host');
+  bool? _running;
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  Future<void> _read() async {
+    try {
+      final running=await _channel.invokeMethod<bool>('hcpp');
+      if (mounted && running!=_running) setState(()=>_running=running);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pending=_running!=null && _running!=widget.value;
+    return Column(mainAxisSize:MainAxisSize.min,children:[
+      SwitchListTile(secondary:const Icon(Icons.layers_clear_outlined),
+        title:const Text('HCPP 平台视图合成'),
+        subtitle:Text(pending
+            ? '当前运行：${_running==true?'HCPP':'旧版合成'}，重启应用后切换'
+            : '视频改用 SurfaceControl 与界面同帧提交。切换后需要重启应用。'),
+        value:widget.value,onChanged:widget.onChanged),
+      if (pending)
+        ListTile(leading:const Icon(Icons.restart_alt),title:const Text('立即重启以应用'),
+          onTap:() async {
+            try { await _channel.invokeMethod<bool>('restart'); } catch (_) {}
+          }),
+    ]);
   }
 }

@@ -700,6 +700,9 @@ class MainActivity : FlutterActivity() {
         duplicateLauncher || super.shouldDestroyEngineWithHost()
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        // The engine reads the HCPP mode while super.onCreate() starts it, so the
+        // stored choice has to be in the launch Intent before that call.
+        HcppMode.apply(applicationContext, intent)
         duplicateLauncher = savedInstanceState == null && intent.action == Intent.ACTION_MAIN &&
             intent.hasCategory(Intent.CATEGORY_LAUNCHER) && !isTaskRoot &&
             Build.VERSION.SDK_INT >= 34 && runCatching {
@@ -1105,6 +1108,12 @@ class MainActivity : FlutterActivity() {
                 "accent" -> result.success(if (Build.VERSION.SDK_INT >= 31)
                     getColor(android.R.color.system_accent1_500).toLong() and 0xffffffffL else null)
                 "television" -> result.success(televisionDevice)
+                // The stored HCPP choice only reaches the engine at process start.
+                "hcpp" -> result.success(HcppMode.running ?: HcppMode.enabled(applicationContext))
+                "restart" -> {
+                    result.success(true)
+                    HcppMode.restart(this)
+                }
                 else -> result.notImplemented()
             }
         }
