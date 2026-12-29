@@ -122,7 +122,7 @@ Future<bool> _editCards(BuildContext ctx,Services s) async {
     String label(String key)=>ClientWords.of(context,key);
     Widget sample(int i){
       final item=examples.elementAtOrNull(i);
-      final room=FollowRoom(id:'preview'+i.toString(),lane:FollowLane.live,
+      final room=FollowRoom(id:item?.id.key??'preview'+i.toString(),lane:FollowLane.live,
           title:item?.title??label(i==0?'雪山上空的滑翔伞':'今晚的家常菜'),
           host:item?.name??label(i==0?'山野阿澈的旅行日记':'小悦的厨房'),
           platform:names[item?.id.source]??label('预览'),

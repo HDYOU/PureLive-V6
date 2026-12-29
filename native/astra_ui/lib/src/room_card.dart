@@ -28,6 +28,25 @@ class FollowRoomCard extends StatelessWidget {
   final String group;
   final int? fallbackFollowers;
   final String? notice;
+  /// 平台名换成平台 logo：素材在 apps/client/assets/platforms/<id>.webp。
+  /// 只在这里列出确实有素材的平台，缺图时退回原来的平台名文字。
+  static const platformMarks = {
+    '17live','acfun','baidulive','bigo','bilibili','cc','chzzk',
+    'douyin','douyu','fc2live','huya','inke','iptv','jdlive',
+    'kick','kilakila','kuaishou','kugoulive','liveme','looklive','missevan',
+    'niconico','pandalive','picarto','showroom','sixroom','soop','steambroadcast',
+    'tiktok','twitcasting','twitch','weibo','xiaohongshu','youtube','yy',
+  };
+
+  /// [FollowRoom.id] 是「平台:房号」，logo 只用其中的平台段。
+  static String platformOf(String id) {
+    final cut=id.indexOf(':');
+    return cut<=0?id:id.substring(0,cut);
+  }
+
+  static AssetImage? platformLogo(String id) => platformMarks.contains(id)
+      ? AssetImage('assets/platforms/'+id+'.webp') : null;
+
   static String elapsed(Duration value) {
     final d=value.isNegative?Duration.zero:value;
     String pair(int x)=>x.toString().padLeft(2,'0');
@@ -94,7 +113,10 @@ class FollowRoomCard extends StatelessWidget {
       if (offline) const IgnorePointer(child:ColoredBox(color:Colors.black26)),
       Positioned(left:5,top:5,right:5,child:Row(children:[
         Expanded(child:Row(children:[
-          if (notice!=null || platform) Flexible(child:badge(notice??room.platform)),
+          if (notice!=null) Flexible(child:badge(notice!)),
+          if (platform) Padding(padding:EdgeInsetsDirectional.only(
+              start:notice==null?0:4),child:_PlatformLogoMark(
+            label:room.platform,source:FollowRoomCard.platformOf(room.id))),
           if (followed) Padding(padding:EdgeInsetsDirectional.only(
               start:notice!=null || platform?4:0),child:heart()),
         ])),
@@ -162,6 +184,32 @@ class FollowRoomCard extends StatelessWidget {
 final Stream<DateTime> astraSecondTick = Stream<DateTime>.periodic(
   const Duration(seconds:1),(_)=>DateTime.now(),
 ).asBroadcastStream(onCancel:(s)=>s.pause(),onListen:(s){if(s.isPaused)s.resume();});
+
+/// 卡片左上角的平台标记。绘制尺寸跟随文本缩放后的显示高度，
+/// 解码像素只由这个显示尺寸乘 devicePixelRatio 得出，不写死像素常量。
+class _PlatformLogoMark extends StatelessWidget {
+  const _PlatformLogoMark({required this.label,required this.source});
+  final String label,source;
+
+  @override
+  Widget build(BuildContext context) {
+    final logo=FollowRoomCard.platformLogo(source);
+    final side=MediaQuery.textScalerOf(context).scale(16).clamp(14.0,22.0);
+    Widget text()=>Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
+        style:const TextStyle(color:Colors.white,fontSize:11));
+    if (logo==null) {
+      return Semantics(label:label,child:DecoratedBox(
+        decoration:BoxDecoration(color:Colors.black.withValues(alpha:.73),
+            borderRadius:BorderRadius.circular(7)),
+        child:Padding(padding:const EdgeInsets.symmetric(horizontal:6,vertical:3),child:text())));
+    }
+    final pixels=(side*MediaQuery.devicePixelRatioOf(context)).round();
+    return Semantics(label:label,child:AstraSiteMark(
+      ResizeImage(logo,width:pixels,height:pixels,policy:ResizeImagePolicy.fit),
+      size:side,fallback:(_)=>SizedBox.square(dimension:side,
+        child:FittedBox(fit:BoxFit.scaleDown,child:text()))));
+  }
+}
 
 /// The optional duration field is the only element rebuilt each second.
 /// No timers run when no visible card requests this field.
