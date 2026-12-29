@@ -36,6 +36,9 @@ class FollowRoomCard extends StatelessWidget {
     'kick','kilakila','kuaishou','kugoulive','liveme','looklive','missevan',
     'niconico','pandalive','picarto','showroom','sixroom','soop','steambroadcast',
     'tiktok','twitcasting','twitch','weibo','xiaohongshu','youtube','yy',
+    // stripchat / royal 的素材随 feat/stripchat-site、feat/royal-site 进入构建，
+    // 在这里一并登记，否则卡片只会退回平台名文字。
+    'stripchat','royal',
   };
 
   /// [FollowRoom.id] 是「平台:房号」，logo 只用其中的平台段。
@@ -194,7 +197,7 @@ class _PlatformLogoMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final logo=FollowRoomCard.platformLogo(source);
-    final side=MediaQuery.textScalerOf(context).scale(16).clamp(14.0,22.0);
+    final side=MediaQuery.textScalerOf(context).scale(23).clamp(21.0,30.0);
     Widget text()=>Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
         style:const TextStyle(color:Colors.white,fontSize:11));
     if (logo==null) {
