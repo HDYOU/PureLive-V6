@@ -252,6 +252,9 @@ class _MediaInfoState extends State<_MediaInfo> with WidgetsBindingObserver {
       if (_versionLabel(data?.mpvVersion)!='—') 'mpv':_versionLabel(data?.mpvVersion),
       if (_versionLabel(data?.ffmpegVersion)!='—') 'FFmpeg':_versionLabel(data?.ffmpegVersion),
       '视频输出':_label(data?.output),
+      // 自动规则开启后才有计数，未切换过时保持面板干净。
+      if ((data?.surfaceSwitches??0)>0) '自动切纹理':data!.surfaceSwitches.toString()+' 次'+
+          (data.surfaceSwitchMs!=null?' · 最近 '+_duration(Duration(milliseconds:data.surfaceSwitchMs!))+'前':''),
       if (_label(data?.audioOutput)!='—') '音频输出':_label(data?.audioOutput),
       '请求解码':data?.requested=='no'?ClientWords.of(context,'软件解码'):_label(data?.requested),
       '实际硬解':_activeDecoder(data?.hardware),

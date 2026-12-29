@@ -55,9 +55,13 @@ final class _FlightCanvas extends StatefulWidget {
     this.systemPip=false,this.headerClearance=0,this.captionTop,
     super.key, this.streamer, this.showNames=true, this.showGifts=true, this.localWhenPaused=false, this.transcript, this.giftClearance=EdgeInsets.zero, this.family, this.opacityOverride, this.previewArea, required this.input, required this.covers, required this.size, required this.speed,
     required this.running, required this.areaLimit, required this.preferences, required this.floating,
+    this.onOverlay,
   });
   final String? family,streamer;
   final bool showNames,showGifts,localWhenPaused;
+  /// Reports whether a comment currently covers the picture area. Fixed and
+  /// rolling rows both count; the queue alone does not.
+  final void Function(bool busy)? onOverlay;
   final EdgeInsets giftClearance;
   final double headerClearance;
   final double? captionTop;
@@ -114,6 +118,7 @@ class _FlightCanvasState extends State<_FlightCanvas>
   FontWeight _weight = FontWeight.w500;
   bool _outline = true, _plain = false, _motion = true;
   bool _scroll = true,_top = false,_bottom = false;
+  bool _overlay = false;
   int _fixedSeconds = 6;
 
   @override
@@ -290,6 +295,15 @@ class _FlightCanvasState extends State<_FlightCanvas>
     if (!ticker.isActive) ticker.start();
   }
 
+  // Only rows that are actually drawn over the picture count. A queued
+  // comment, a hidden canvas or a paused flight never changes the output.
+  void _reportOverlay() {
+    final busy = _running && (_model.lanes.visible.isNotEmpty || _model._fixed.isNotEmpty);
+    if (busy == _overlay) return;
+    _overlay = busy;
+    widget.onOverlay?.call(busy);
+  }
+
   void _sync() {
     if (!_running) {
       _incoming.clear();
@@ -312,6 +326,7 @@ class _FlightCanvasState extends State<_FlightCanvas>
       if (ticker.isActive) ticker.stop();
       if (_drawable && (!_running || _parked)) _watchPausedPosters();
     }
+    _reportOverlay();
   }
 
   // A fixed emote may finish loading during a rest. The poster can
@@ -613,6 +628,8 @@ class _FlightCanvasState extends State<_FlightCanvas>
 
   void _tick(Duration elapsed) {
     if (!_animate) { _sync(); return; }
+    // The rows change only while the canvas advances.
+    _reportOverlay();
     final last = _previous;
     // A repeated callback carries no elapsed presentation time.
     if (last!=null && elapsed<=last) {
@@ -700,6 +717,8 @@ class _FlightCanvasState extends State<_FlightCanvas>
 
   @override
   void dispose() {
+    // A hidden or unmounted canvas no longer covers the picture.
+    if (_overlay) widget.onOverlay?.call(false);
     WidgetsBinding.instance.removeObserver(this);
     PaintingBinding.instance.systemFonts.removeListener(_prints.clear);
     unawaited(_sub.cancel());

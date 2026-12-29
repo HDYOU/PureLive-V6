@@ -958,6 +958,81 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     await session.setMirrorPaused(false,resume:!_finished);
   }
 
+  // 自动规则：只统计真正画在画面上的弹幕。进入与退出都带防抖，单次会话
+  // 最多自动进入若干次，避免弹幕稀疏的房间来回抖动。
+  static const _overlayEnterDelay=Duration(milliseconds:1500);
+  static const _overlayRestoreDelay=Duration(milliseconds:3000);
+  static const _overlaySwitchGap=Duration(milliseconds:1000);
+  static const _overlaySwitchBudget=6;
+  bool _danmakuOverlay=false;
+  int _overlaySwitches=0;
+  DateTime _overlaySwitchedAt=DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _enterTexture,_restoreSurface;
+
+  /// 自动规则只在用户已经选择 SurfaceView 直出时接管。镜像、纯音频与
+  /// 投屏各有自己的输出要求，HCPP 下平台视图需要额外合成，均不参与。
+  bool get _autoTextureWithDanmaku {
+    final library=widget.s.library;
+    if (library.preference('autoTextureWithDanmaku')!=true) return false;
+    if (!PlaybackOutput(widget.s.operatingSystem,library).useSurface) return false;
+    if (mirror || _onlySound || library.preference('androidHcpp')==true) return false;
+    return true;
+  }
+
+  void _danmakuOverlayChanged(bool busy) {
+    if (busy==_danmakuOverlay) return;
+    _danmakuOverlay=busy;
+    _enterTexture?.cancel();
+    _enterTexture=null;
+    _restoreSurface?.cancel();
+    _restoreSurface=null;
+    if (!_autoTextureWithDanmaku) return;
+    if (busy) {
+      if (_overlaySwitches>=_overlaySwitchBudget) return;
+      _enterTexture=Timer(_overlayEnterDelay,_enterTextureNow);
+    } else {
+      _restoreSurface=Timer(_overlayRestoreDelay,_restoreSurfaceNow);
+    }
+  }
+
+  Duration _overlayGap() {
+    final wait=_overlaySwitchGap-DateTime.now().difference(_overlaySwitchedAt);
+    return wait.isNegative?Duration.zero:wait;
+  }
+
+  Future<void> _enterTextureNow() async {
+    _enterTexture=null;
+    if (!mounted || !_danmakuOverlay || !_autoTextureWithDanmaku) return;
+    final output=session.active;
+    if (output is! DirectVideoOutput) return;
+    final wait=_overlayGap();
+    if (wait>Duration.zero) {
+      _enterTexture=Timer(wait,_enterTextureNow);
+      return;
+    }
+    _overlaySwitches++;
+    _overlaySwitchedAt=DateTime.now();
+    try {
+      await output.useTexture();
+    } catch (_) {
+      // 失败即保持当前输出；下一段弹幕会重新计时。
+    }
+  }
+
+  Future<void> _restoreSurfaceNow() async {
+    _restoreSurface=null;
+    if (!mounted || _danmakuOverlay || !_autoTextureWithDanmaku) return;
+    final output=session.active;
+    if (output is! DirectVideoOutput) return;
+    final wait=_overlayGap();
+    if (wait>Duration.zero) {
+      _restoreSurface=Timer(wait,_restoreSurfaceNow);
+      return;
+    }
+    _overlaySwitchedAt=DateTime.now();
+    await output.restoreSurface();
+  }
+
   Future<void> _toggleMedia() async {
     _forgetMirrorReturn();
     _policyOwner=null;
@@ -1950,6 +2025,8 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     _local.dispose();
     _sleepTimer?.cancel();
     _entryTimer?.cancel();
+    _enterTexture?.cancel();
+    _restoreSurface?.cancel();
     _advance.dispose();
     _overlayRelay?.close();
     _overlayRelay=null;
@@ -3333,7 +3410,7 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     Widget flights(Rect? transcript) => LayoutBuilder(
       key: ValueKey(room.id),
       builder: (_,bounds) => _FlightCanvas(
-        key:_flight,giftClearance:giftBars,transcript:transcript,
+        key:_flight,onOverlay:_danmakuOverlayChanged,giftClearance:giftBars,transcript:transcript,
         streamer:room.name,showNames:showNames,showGifts:_gifts.fly,
         localWhenPaused:session.stage==Stage.paused,
         family:widget.s.activeFont(true),

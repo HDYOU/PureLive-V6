@@ -80,6 +80,13 @@ extension _PlaybackControls on _ClientState {
             '单画面黑屏或绿屏时可试用 SurfaceView，失败后回到内嵌纹理'),
           value:out.compatible,
           onChanged:out.hardware || out.compatible ? (v)=>save({'playerCompatMode':v}) : null),
+      if (mobileSurface && out.useSurface)
+        SwitchListTile(secondary:const Icon(Icons.subtitles_outlined),
+          title:const AstraText('弹幕覆盖时改用内嵌纹理'),
+          subtitle:Text(!out.hardware ? '需要启用硬件解码' : mirror ? '镜像时使用内嵌纹理' :
+            '画面上出现滚动或定屏弹幕时切到内嵌纹理，弹幕离开数秒后自动切回 SurfaceView'),
+          value:store.preference('autoTextureWithDanmaku')==true,
+          onChanged:out.hardware ? (v)=>save({'autoTextureWithDanmaku':v}) : null),
       if (out.windows)
         SwitchListTile(secondary:const Icon(Icons.auto_awesome_outlined),title:const Text('RTX 视频超分辨率'),
           subtitle:Text(!out.hardware ? '需要启用硬件解码' : '尝试 D3D11 硬解和 NVIDIA 缩放，需显卡与驱动支持'),
