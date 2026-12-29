@@ -157,24 +157,29 @@ class FollowRoomCard extends StatelessWidget {
   }
 }
 
+/// 全应用共享的一秒节拍：卡片「已播」和直播间指标行都订阅这一条，
+/// 免得每处各起一个 Timer。没有订阅者时上游暂停，空转的 Timer 自动停下。
+final Stream<DateTime> astraSecondTick = Stream<DateTime>.periodic(
+  const Duration(seconds:1),(_)=>DateTime.now(),
+).asBroadcastStream(onCancel:(s)=>s.pause(),onListen:(s){if(s.isPaused)s.resume();});
+
 /// The optional duration field is the only element rebuilt each second.
 /// No timers run when no visible card requests this field.
+/// 它也是唯一每秒变化的内容，所以自带重绘边界：每秒只重画这一行，
+/// 不连累封面纹理、圆角裁剪和卡片其余文字。
 class _ElapsedLabel extends StatelessWidget {
   const _ElapsedLabel({required this.start,required this.elapsed,required this.scroll});
   final DateTime? start;
   final Duration elapsed;
   final bool scroll;
-  static final _seconds=Stream<DateTime>.periodic(
-    const Duration(seconds:1),(_)=>DateTime.now(),
-  ).asBroadcastStream(onCancel:(s)=>s.pause(),onListen:(s){if(s.isPaused) s.resume();});
 
   @override
   Widget build(BuildContext context) {
     final at=start;
-    Widget label(Duration value)=>_HostName(
-        text:ClientWords.of(context,'已播')+' '+FollowRoomCard.elapsed(value),scroll:scroll,numeric:true);
+    Widget label(Duration value)=>RepaintBoundary(child:_HostName(
+        text:ClientWords.of(context,'已播')+' '+FollowRoomCard.elapsed(value),scroll:scroll,numeric:true));
     if (at==null || !TickerMode.valuesOf(context).enabled || ModalRoute.isCurrentOf(context)==false) return label(elapsed);
-    return StreamBuilder<DateTime>(stream:_seconds,builder:(_,current)=>
+    return StreamBuilder<DateTime>(stream:astraSecondTick,builder:(_,current)=>
         label((current.data??DateTime.now()).difference(at)));
   }
 }

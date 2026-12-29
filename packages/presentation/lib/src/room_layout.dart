@@ -478,7 +478,8 @@ class _AudienceLine extends StatefulWidget {
   State<_AudienceLine> createState()=>_AudienceLineState();
 }
 class _AudienceLineState extends State<_AudienceLine> {
-  Timer? timer;
+  /// 复用卡片那条共享的一秒节拍，不再为这行单起 Timer。
+  StreamSubscription<DateTime>? tick;
   String _value() {
     final room=widget.room;
     String label(String source)=>ClientWords.of(context,source);
@@ -521,16 +522,16 @@ class _AudienceLineState extends State<_AudienceLine> {
     super.didChangeDependencies();
     _onstage=TickerMode.valuesOf(context).enabled;
     text=_value();
-    _syncTimer();
+    _syncTick();
   }
-  void _syncTimer() {
+  void _syncTick() {
     if (!_onstage || widget.room.finitePlayback ||
         (widget.room.started==null && widget.chat==null)) {
-      timer?.cancel();
-      timer=null;
+      tick?.cancel();
+      tick=null;
       return;
     }
-    timer??=Timer.periodic(const Duration(seconds:1),(_){
+    tick??=astraSecondTick.listen((_){
       if (!mounted) return;
       final next=_value();
       if (text!=next) setState(()=>text=next);
@@ -541,11 +542,11 @@ class _AudienceLineState extends State<_AudienceLine> {
     super.didUpdateWidget(old);
     if(identical(widget.chat,old.chat) && identical(widget.room,old.room) &&
         widget.showFollowers==old.showFollowers) return;
-    _syncTimer();
+    _syncTick();
     text=_value();
   }
   @override
-  void dispose(){timer?.cancel();super.dispose();}
+  void dispose(){tick?.cancel();super.dispose();}
   @override
   Widget build(BuildContext context) {
     // Followers describe the host, including off-air rooms. Do not use this
@@ -556,7 +557,10 @@ class _AudienceLineState extends State<_AudienceLine> {
       if (followers!=null) ClientWords.of(context,'粉丝 {count}',args:{'count':followers}),
     ].join('   ');
     if (caption.isEmpty) return const SizedBox.shrink();
-    return Padding(padding:const EdgeInsets.symmetric(horizontal:8),child:Text(caption,
-        style:Theme.of(context).textTheme.bodySmall));
+    // 每秒只有这一行会变，单独给它一个重绘边界，
+    // 免得把播放器下沿那条控制条（或聊天头部那一行按钮）整片重画。
+    return Padding(padding:const EdgeInsets.symmetric(horizontal:8),
+      child:RepaintBoundary(child:Text(caption,
+        style:Theme.of(context).textTheme.bodySmall)));
   }
 }
