@@ -305,6 +305,7 @@ class _FlightCanvasState extends State<_FlightCanvas>
   }
 
   void _sync() {
+    _reportOverlay();
     if (!_running) {
       _incoming.clear();
       _urgent.clear();
@@ -326,7 +327,6 @@ class _FlightCanvasState extends State<_FlightCanvas>
       if (ticker.isActive) ticker.stop();
       if (_drawable && (!_running || _parked)) _watchPausedPosters();
     }
-    _reportOverlay();
   }
 
   // A fixed emote may finish loading during a rest. The poster can

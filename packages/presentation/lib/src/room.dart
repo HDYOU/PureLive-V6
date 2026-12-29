@@ -958,6 +958,30 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     await session.setMirrorPaused(false,resume:!_finished);
   }
 
+  Future<void> _toggleMedia() async {
+    _forgetMirrorReturn();
+    _policyOwner=null;
+    _episodeIntent++;
+    if (_finished) {
+      final clock=session.replay;
+      if (clock==null || clock.length<=0) {
+        await _retry();
+        return;
+      }
+      final moved=await session.restartFinishedReplay(clock);
+      if (!mounted || leaving || !identical(clock,session.replay)) return;
+      if (!moved) {
+        if (!clock.seeking && clock.episodeEnded && !session.systemPausing && !session.pausedByWindow) {
+          await _retry();
+        }
+      } else if (session.stage==Stage.paused) {
+        await session.toggle();
+      }
+    } else {
+      await session.toggle();
+    }
+  }
+
   // 自动规则：只统计真正画在画面上的弹幕。进入与退出都带防抖，单次会话
   // 最多自动进入若干次，避免弹幕稀疏的房间来回抖动。
   static const _overlayEnterDelay=Duration(milliseconds:1500);
@@ -1031,30 +1055,6 @@ class _Playing extends State<_RoomScreen> with _ResumePlaybackChecks<_RoomScreen
     }
     _overlaySwitchedAt=DateTime.now();
     await output.restoreSurface();
-  }
-
-  Future<void> _toggleMedia() async {
-    _forgetMirrorReturn();
-    _policyOwner=null;
-    _episodeIntent++;
-    if (_finished) {
-      final clock=session.replay;
-      if (clock==null || clock.length<=0) {
-        await _retry();
-        return;
-      }
-      final moved=await session.restartFinishedReplay(clock);
-      if (!mounted || leaving || !identical(clock,session.replay)) return;
-      if (!moved) {
-        if (!clock.seeking && clock.episodeEnded && !session.systemPausing && !session.pausedByWindow) {
-          await _retry();
-        }
-      } else if (session.stage==Stage.paused) {
-        await session.toggle();
-      }
-    } else {
-      await session.toggle();
-    }
   }
 
   Future<void> _retry() {
