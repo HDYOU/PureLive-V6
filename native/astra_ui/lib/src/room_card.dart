@@ -29,17 +29,40 @@ class FollowRoomCard extends StatelessWidget {
   final int? fallbackFollowers;
   final String? notice;
   /// 平台名换成平台 logo：素材在 apps/client/assets/platforms/<id>.webp。
-  /// 只在这里列出确实有素材的平台，缺图时退回原来的平台名文字。
+  /// 下面这张表只是兜底种子；实际有哪些 id 由 [warmPlatformAssets] 从
+  /// AssetManifest 里读一遍，之后新站点只要把 webp 放进 assets/platforms/
+  /// 就自动生效，不必再回来改这份名单。
   static const platformMarks = {
     '17live','acfun','baidulive','bigo','bilibili','cc','chzzk',
     'douyin','douyu','fc2live','huya','inke','iptv','jdlive',
     'kick','kilakila','kuaishou','kugoulive','liveme','looklive','missevan',
     'niconico','pandalive','picarto','showroom','sixroom','soop','steambroadcast',
     'tiktok','twitcasting','twitch','weibo','xiaohongshu','youtube','yy',
-    // stripchat / royal 的素材随 feat/stripchat-site、feat/royal-site 进入构建，
-    // 在这里一并登记，否则卡片只会退回平台名文字。
     'stripchat','royal',
   };
+
+  static const _platformPrefix='assets/platforms/';
+  /// 当前确认存在素材的平台 id：前一半来自上面的种子，后一半来自清单。
+  static final Set<String> platformAssets={...platformMarks};
+  /// 清单读完、id 有新增时自增，让已经画出来的卡片重取一次。
+  static final ValueNotifier<int> platformAssetsRevision=ValueNotifier<int>(0);
+  static Future<void>? _platformWarm;
+
+  /// 读一次 AssetManifest，把 assets/platforms/ 下真实存在的 id 收进
+  /// [platformAssets]。失败就保持种子表，不影响卡片。
+  static Future<void> warmPlatformAssets() => _platformWarm ??= () async {
+    try {
+      final manifest=await AssetManifest.loadFromAssetBundle(rootBundle);
+      var grew=false;
+      for (final asset in manifest.listAssets()) {
+        if (!asset.startsWith(_platformPrefix)||!asset.endsWith('.webp')) continue;
+        final id=asset.substring(_platformPrefix.length,asset.length-5);
+        if (id.isEmpty||id.contains('/')) continue;
+        if (platformAssets.add(id)) grew=true;
+      }
+      if (grew) platformAssetsRevision.value++;
+    } catch (_) {}
+  }();
 
   /// [FollowRoom.id] 是「平台:房号」，logo 只用其中的平台段。
   static String platformOf(String id) {
@@ -47,8 +70,8 @@ class FollowRoomCard extends StatelessWidget {
     return cut<=0?id:id.substring(0,cut);
   }
 
-  static AssetImage? platformLogo(String id) => platformMarks.contains(id)
-      ? AssetImage('assets/platforms/'+id+'.webp') : null;
+  static AssetImage? platformLogo(String id) => platformAssets.contains(id)
+      ? AssetImage(_platformPrefix+id+'.webp') : null;
 
   static String elapsed(Duration value) {
     final d=value.isNegative?Duration.zero:value;
@@ -196,6 +219,13 @@ class _PlatformLogoMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    FollowRoomCard.warmPlatformAssets();
+    return ValueListenableBuilder<int>(
+      valueListenable:FollowRoomCard.platformAssetsRevision,
+      builder:(context,_,__)=>_mark(context));
+  }
+
+  Widget _mark(BuildContext context) {
     final logo=FollowRoomCard.platformLogo(source);
     final side=MediaQuery.textScalerOf(context).scale(23).clamp(21.0,30.0);
     Widget text()=>Text(label,maxLines:1,overflow:TextOverflow.ellipsis,
