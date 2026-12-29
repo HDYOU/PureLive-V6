@@ -914,7 +914,7 @@ internal class VideoSessions(
             if (ended || failed || !wantsPlane) return null
             cancelSurfaceCheck()
             direct = true
-            watchVideo = television || hardware
+            watchVideo = television || core.hardware
             attachedPlanes.add(next)
             showPlane(next)
             return {
@@ -1016,7 +1016,7 @@ internal class VideoSessions(
             if (ended || failed || audioOnly || borrowed != null) return false
             wantsPlane = true
             if (direct) return true
-            watchVideo = television || hardware
+            watchVideo = television || core.hardware
             surfaceSwitches++
             lastSurfaceSwitch = android.os.SystemClock.elapsedRealtime()
             cancelSurfaceCheck()
