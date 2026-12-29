@@ -155,6 +155,7 @@ internal class VideoSessions(
                     call.argument<Number>("forwardBytes")?.toInt() ?: (24 shl 20)
                 )
                 "texture" -> target.useTexture()
+                "surface" -> { result.success(target.requestSurface());return }
                 "frame" -> {
                     target.capture(result, call.argument<Number>("maxEdge")?.toInt())
                     return
@@ -367,6 +368,9 @@ internal class VideoSessions(
                 "decoder" to codecName,
                 "hardware" to codecName?.let { videoCodecs[it] },
                 "output" to if (direct) "SurfaceView" else "Texture",
+                "surfaceSwitches" to surfaceSwitches,
+                "surfaceSwitchMs" to if (lastSurfaceSwitch<0L) null
+                    else (now-lastSurfaceSwitch).toInt(),
                 "fps" to validRate(format?.frameRate)?.toDouble(),
                 "audio" to audio?.sampleMimeType?.substringAfter('/'),
                 "hz" to audio?.sampleRate, "channels" to audio?.channelCount,
@@ -635,6 +639,12 @@ internal class VideoSessions(
         private var aspect = 0.0
         private var fitMode = "contain"
         private var plane: TvVideoPlane? = null
+        // Whether a native surface is still wanted. Texture fallback clears
+        // it so a late or unrelated platform view cannot reclaim the output.
+        private var wantsPlane = direct
+        private var surfaceCheck: Runnable? = null
+        private var surfaceSwitches = 0
+        private var lastSurfaceSwitch = -1L
         private val attachedPlanes = linkedSetOf<TvVideoPlane>()
         private var planeAvailable = false
         private var textureTarget: android.view.Surface? = null
@@ -898,7 +908,13 @@ internal class VideoSessions(
         }
 
         fun attach(next: TvVideoPlane): (() -> Unit)? {
-            if (ended || failed || !direct) return null
+            // A texture-backed playback can hand the picture back to a new
+            // platform view. Only a standing request may do so; otherwise the
+            // guard stays as strict as before.
+            if (ended || failed || !wantsPlane) return null
+            cancelSurfaceCheck()
+            direct = true
+            watchVideo = television || hardware
             attachedPlanes.add(next)
             showPlane(next)
             return {
@@ -988,7 +1004,36 @@ internal class VideoSessions(
             plane?.display(aspect,mode,height)
         }
 
+        // Dart flips its output state before the new platform view exists.
+        // Give that handoff a bounded window and revoke the request when no
+        // view ever mounts, so playback keeps the texture it already has.
+        private fun cancelSurfaceCheck() {
+            surfaceCheck?.let { timer.removeCallbacks(it) }
+            surfaceCheck = null
+        }
+
+        fun requestSurface(): Boolean {
+            if (ended || failed || audioOnly || borrowed != null) return false
+            wantsPlane = true
+            if (direct) return true
+            watchVideo = television || hardware
+            surfaceSwitches++
+            lastSurfaceSwitch = android.os.SystemClock.elapsedRealtime()
+            cancelSurfaceCheck()
+            val check = Runnable {
+                surfaceCheck = null
+                if (direct || ended || failed) return@Runnable
+                wantsPlane = false
+                emit("surfaceUnavailable")
+            }
+            surfaceCheck = check
+            timer.postDelayed(check, 2000L)
+            return true
+        }
+
         fun useTexture() {
+            wantsPlane = false
+            cancelSurfaceCheck()
             if (!direct || ended || failed) return
             direct = false
             attachedPlanes.clear()

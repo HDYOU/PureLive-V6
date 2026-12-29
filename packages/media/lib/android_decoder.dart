@@ -44,6 +44,7 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
       decoder:raw['decoder'] as String?,rate:VideoMetrics.validRate(rate('fps')),audio:raw['audio'] as String?,
       sampleRate:count('hz'),channels:count('channels'),decoded:count('decoded'),
       dropped:dropped,buffered:rate('buffer'),bytesPerSecond:rate('input'),
+      surfaceSwitches:count('surfaceSwitches'),surfaceSwitchMs:count('surfaceSwitchMs'),
       mediaPositionMs:count('mediaPositionMs'),
       frames:clock!=null && epoch!=null && rendered!=null && dropped!=null && speed!=null && speed>0
           ?(clock:clock,epoch:epoch,rendered:rendered,dropped:dropped,speed:speed):null);
@@ -135,6 +136,25 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
     if (id==null) return;
     await (_switchingToTexture??=_bindTexture(id).whenComplete(() { _switchingToTexture=null; }));
   }
+  @override
+  Future<bool> restoreSurface() async {
+    if (_closed || !hardware) return false;
+    final id=_texture;
+    // Nothing to restore from, or the native surface already owns it.
+    if (id==null || _direct.value==id || _switchingToTexture!=null) return false;
+    try {
+      final ok=await _port.invokeMethod<bool>('surface',{'id':id});
+      if (ok!=true || _closed || _texture!=id || _direct.value==id) return false;
+    } on PlatformException {
+      return false;
+    }
+    // The platform view mounts after this reply. Native side completes the
+    // handoff from the view factory, and reports a fallback if it cannot.
+    _preferSurface=true;
+    _direct.value=id;
+    return true;
+  }
+
   Future<void> _fit(int output,BoxFit value) async {
     if (_closed || _direct.value != output) return;
     try {
@@ -242,6 +262,14 @@ final class AndroidDecoder with _AndroidSubtitles implements SubtitleDecoderBrid
         return;
       }
       final w = data['width'] as int, h = data['height'] as int;
+      // A handoff that never reached a native surface left the picture on
+      // the texture. Dimensions and frames stay valid, so only the output
+      // state and the persisted preference change.
+      if (call.method == 'surfaceUnavailable') {
+        instance._preferSurface=false;
+        instance._direct.value=null;
+        return;
+      }
       if (call.method == 'surfaceLost' || call.method == 'textureFallback') {
         instance._lastDimensions=null;
         instance._size.value = Size.zero;

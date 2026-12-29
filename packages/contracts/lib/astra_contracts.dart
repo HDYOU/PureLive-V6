@@ -2141,7 +2141,8 @@ final class VideoMetrics {
     this.audioOutput,this.gpuContext,this.interop,this.mpvVersion,this.ffmpegVersion,
     this.width,this.height,this.codec,this.audio,this.rate,this.sampleRate,
     this.channels,this.buffered,this.bytesPerSecond,this.dropped,this.decoded,this.estimated=false,
-    this.dropCounts,this.waitingForCache,this.frames,this.mediaPositionMs});
+    this.dropCounts,this.waitingForCache,this.frames,this.mediaPositionMs,
+    this.surfaceSwitches,this.surfaceSwitchMs});
   final String engine;
   final String? output,hardware,requested,decoder,codec,audio;
   /// Read from the running player. A missing value conveys no evidence of a
@@ -2157,6 +2158,9 @@ final class VideoMetrics {
   /// Monotonic output counters. Rendered buffers are not display refreshes.
   final ({int clock,int epoch,int rendered,int dropped,double speed})? frames;
   final bool estimated;
+  /// Automatic danmaku-driven output switches in this playback, and the age
+  /// of the last one. Null means the output does not switch by itself.
+  final int? surfaceSwitches,surfaceSwitchMs;
 }
 
 abstract interface class MediaMetrics implements Decoder {
@@ -2182,6 +2186,12 @@ abstract interface class PreviewFrameReader implements VideoFrameReader {
 abstract interface class DirectVideoOutput implements Decoder {
   void preferSurface(bool enabled);
   Future<void> useTexture();
+
+  /// Ask a texture-backed output to hand the picture back to its native
+  /// surface. Returns false when the output cannot or will not switch, in
+  /// which case the caller must keep the texture. A later texture fallback
+  /// is reported through the ordinary fallback event, never as a failure.
+  Future<bool> restoreSurface();
 }
 
 abstract interface class VideoGeometry implements Decoder {

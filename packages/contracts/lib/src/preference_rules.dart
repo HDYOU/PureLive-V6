@@ -63,6 +63,7 @@ const preferenceRules = <String,PreferenceRule>{
   "autoSwitchLiveFollows": PreferenceRule("app", PreferenceKind.flag, false),
   "autoSwitchProbeAllFollows": PreferenceRule("app", PreferenceKind.flag, false),
   "autoSyncHoursInterval": PreferenceRule("iptv", PreferenceKind.integer, 24, low: 2, high: 72),
+  "autoTextureWithDanmaku": PreferenceRule("player", PreferenceKind.flag, false),
   "auto_start_on_boot": PreferenceRule("recorder", PreferenceKind.flag, false, portable: false),
   "backgroundAudioOnly": PreferenceRule("app", PreferenceKind.flag, false),
   "backgroundPauseDanmaku": PreferenceRule("app", PreferenceKind.flag, false),
