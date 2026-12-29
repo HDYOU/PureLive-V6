@@ -159,6 +159,8 @@ class FollowRoomCard extends StatelessWidget {
 
 /// The optional duration field is the only element rebuilt each second.
 /// No timers run when no visible card requests this field.
+/// 它也是唯一每秒变化的内容，所以自带重绘边界：每秒只重画这一行，
+/// 不连累封面纹理、圆角裁剪和卡片其余文字。
 class _ElapsedLabel extends StatelessWidget {
   const _ElapsedLabel({required this.start,required this.elapsed,required this.scroll});
   final DateTime? start;
@@ -171,8 +173,8 @@ class _ElapsedLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final at=start;
-    Widget label(Duration value)=>_HostName(
-        text:ClientWords.of(context,'已播')+' '+FollowRoomCard.elapsed(value),scroll:scroll,numeric:true);
+    Widget label(Duration value)=>RepaintBoundary(child:_HostName(
+        text:ClientWords.of(context,'已播')+' '+FollowRoomCard.elapsed(value),scroll:scroll,numeric:true));
     if (at==null || !TickerMode.valuesOf(context).enabled || ModalRoute.isCurrentOf(context)==false) return label(elapsed);
     return StreamBuilder<DateTime>(stream:_seconds,builder:(_,current)=>
         label((current.data??DateTime.now()).difference(at)));
