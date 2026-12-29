@@ -81,7 +81,13 @@ extension _PlaybackControls on _ClientState {
           value:out.compatible,
           onChanged:out.hardware || out.compatible ? (v)=>save({'playerCompatMode':v}) : null),
       if (out.android)
-        _HcppRow(value:store.preference('androidHcpp')==true,onChanged:(v)=>save({'androidHcpp':v})),
+        _HcppRow(value:store.preference('androidHcpp')==true,onChanged:(v) {
+          save({'androidHcpp':v});
+          // The engine reads this before Dart starts, so the switch has to leave a
+          // copy the native side can see without the preference database.
+          const MethodChannel('astra/host').invokeMethod<void>('setHcpp',v)
+              .catchError((Object _) {});
+        }),
       if (out.windows)
         SwitchListTile(secondary:const Icon(Icons.auto_awesome_outlined),title:const Text('RTX 视频超分辨率'),
           subtitle:Text(!out.hardware ? '需要启用硬件解码' : '尝试 D3D11 硬解和 NVIDIA 缩放，需显卡与驱动支持'),
@@ -159,6 +165,8 @@ class _HcppRowState extends State<_HcppRow> {
   void initState() {
     super.initState();
     _read();
+    // Converge the native copy for installs whose choice predates this file.
+    _channel.invokeMethod<void>('setHcpp',widget.value).catchError((Object _) {});
   }
 
   Future<void> _read() async {

@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Process
+import java.io.File
 
 /**
  * HCPP (Hybrid Composition++) is an engine-wide startup argument, not a per-view
@@ -14,14 +15,19 @@ import android.os.Process
  * has to be injected into the launch Intent before the engine starts, and a real
  * process restart is required — recreating the Activity in the same process
  * keeps the already initialised engine and silently ignores the new value.
+ *
+ * The choice cannot live in Dart's preference database: that database is opened
+ * by Dart after the engine starts. A one-byte sidecar file next to it is read
+ * here before super.onCreate() instead, and Dart writes it whenever the switch
+ * changes.
  */
 object HcppMode {
     // FlutterShellArgs reads this Intent key; FlutterEngineFlags also maps it.
     private const val shellKey = "enable-hcpp-and-surface-control"
     // The embedding resolves the same engine argument from this key as well.
     private const val flagKey = "EnableHcpp"
-    private const val prefsName = "FlutterSharedPreferences"
-    private const val prefKey = "flutter.androidHcpp"
+    private const val flagDir = "astra-v1"
+    private const val flagName = "hcpp.flag"
     private const val restartCode = 4891
 
     /** The value the running engine was started with, or null before it starts. */
@@ -30,9 +36,26 @@ object HcppMode {
 
     val running: Boolean? get() = started
 
+    private fun flagFile(context: Context) = File(File(context.filesDir, flagDir), flagName)
+
+    /** The stored choice, readable before Dart opens its own database. */
     fun enabled(context: Context): Boolean = runCatching {
-        context.getSharedPreferences(prefsName, Context.MODE_PRIVATE).getBoolean(prefKey, false)
+        flagFile(context).readText().trim() == "1"
     }.getOrDefault(false)
+
+    /** Mirror the switch so the next launch reads it before the engine starts. */
+    fun save(context: Context, value: Boolean) {
+        runCatching {
+            val target = flagFile(context)
+            target.parentFile?.mkdirs()
+            val scratch = File(target.parentFile, flagName + ".tmp")
+            scratch.writeText(if (value) "1" else "0")
+            if (!scratch.renameTo(target)) {
+                target.writeText(if (value) "1" else "0")
+                scratch.delete()
+            }
+        }
+    }
 
     /**
      * Seed the launch Intent. Must run before FlutterActivity.onCreate(), which is

@@ -1110,6 +1110,10 @@ class MainActivity : FlutterActivity() {
                 "television" -> result.success(televisionDevice)
                 // The stored HCPP choice only reaches the engine at process start.
                 "hcpp" -> result.success(HcppMode.running ?: HcppMode.enabled(applicationContext))
+                "setHcpp" -> {
+                    HcppMode.save(applicationContext, call.arguments == true)
+                    result.success(null)
+                }
                 "restart" -> {
                     result.success(true)
                     HcppMode.restart(this)
